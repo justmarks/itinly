@@ -1,3 +1,23 @@
+# itinly v1.7.1
+
+Removing a trip from your calendar no longer cancels plans with friends. If you invited people to a synced itinly event (say, you added your travel companions to the dinner reservation), **turning off calendar sync or deleting that segment now leaves the event in place** on Google Calendar and Outlook, instead of deleting it and sending every guest a cancellation. Plus **clearing a field in the segment editor now sticks**.
+
+## Calendar sync
+
+- **Events with invited guests are left alone.** Before itinly deletes a synced event, whether you're turning off calendar sync for a trip or deleting a single segment, it checks who's on the invite. If you organized the event and invited anyone other than yourself, the event stays on your calendar, since deleting it would cancel it for everyone. Events organized by someone else (an airline or hotel invite) are still removed from your calendar as before, because that only removes your copy. This works for both Google Calendar and Outlook.
+- **If itinly can't check, it doesn't delete.** When the guest lookup fails, the event counts as a failed removal rather than risk cancelling an invite.
+
+## Segment editor
+
+- **Clearing a field sticks.** Emptying a field like Address, venue, URL, confirmation code, times or seats in the segment editor used to be ignored, and the old value came back on the next refresh. Cleared fields are now saved as empty on desktop and mobile. This fix went out to production as a hotfix shortly after v1.7.0 and is listed here for completeness.
+
+## Under the hood
+
+- **The unsync response reports kept events.** `DELETE /trips/:id/calendar/sync` returns a `kept` count alongside `removed` and `failed` when events were left in place.
+- **Tests grew to 1,115** across 68 test suites, with new coverage for leaving invited-guest events on Outlook.
+
+---
+
 # itinly v1.7.0
 
 Trip cards get the picture right. **Pick your own cover photo** — any city or attraction, like "Alhambra" or "Sagrada Família" — from the trip card menu on desktop or **Edit trip** on mobile, with a live preview. When you leave it on automatic, **the trip title now steers the pick**: "Spain December 2026" shows a Spanish city even if a London stopover has more days. And **trip photos load again** — Wikipedia moved its thumbnails to a new host that itinly was blocking, so cards had been showing a broken image or a plain gradient. Plus email scans read the **HTML body when the plain-text part is a stub**, restaurant confirmations keep their **cancellation policy**, and a crash that blanked the app in privacy-hardened browsers is fixed.
