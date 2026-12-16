@@ -31,6 +31,73 @@ export default function ReleaseNotesPage(): React.JSX.Element {
           <section className="space-y-6">
             <header className="space-y-1">
               <h2 className="text-2xl font-semibold tracking-tight">
+                v1.7.1 — Calendar sync leaves invited guests alone, cleared fields stick
+              </h2>
+              <p className="text-sm text-muted-foreground">December 16, 2026</p>
+            </header>
+
+            <p>
+              Removing a trip from your calendar no longer cancels plans with
+              friends. If you invited people to a synced itinly event,
+              <strong> turning off calendar sync or deleting that segment now
+              leaves the event in place</strong> on Google Calendar and Outlook,
+              instead of deleting it and sending every guest a cancellation.
+              Plus <strong>clearing a field in the segment editor now
+              sticks</strong>.
+            </p>
+
+            <Subsection title="Calendar sync">
+              <ul className="list-disc space-y-2 pl-6">
+                <li>
+                  <strong>Events with invited guests are left alone.</strong>{" "}
+                  Before itinly deletes a synced event, whether you&apos;re
+                  turning off calendar sync for a trip or deleting a single
+                  segment, it checks who&apos;s on the invite. If you organized
+                  the event and invited anyone other than yourself, the event
+                  stays on your calendar, since deleting it would cancel it for
+                  everyone. Events organized by someone else (an airline or
+                  hotel invite) are still removed from your calendar as before.
+                  This works for both Google Calendar and Outlook. (<PrLink number={447} />)
+                </li>
+                <li>
+                  <strong>If itinly can&apos;t check, it doesn&apos;t delete.</strong>{" "}
+                  When the guest lookup fails, the event counts as a failed
+                  removal rather than risk cancelling an invite. (<PrLink number={447} />)
+                </li>
+              </ul>
+            </Subsection>
+
+            <Subsection title="Segment editor">
+              <ul className="list-disc space-y-2 pl-6">
+                <li>
+                  <strong>Clearing a field sticks.</strong> Emptying a field
+                  like Address, venue, URL, confirmation code, times or seats
+                  used to be ignored, and the old value came back on the next
+                  refresh. Cleared fields are now saved as empty on desktop and
+                  mobile. This went out as a hotfix shortly after v1.7.0. (<PrLink number={446} />)
+                </li>
+              </ul>
+            </Subsection>
+
+            <Subsection title="Under the hood">
+              <ul className="list-disc space-y-2 pl-6">
+                <li>
+                  <strong>The unsync response reports kept events.</strong>{" "}
+                  <code>DELETE /trips/:id/calendar/sync</code> returns a{" "}
+                  <code>kept</code> count alongside <code>removed</code> and{" "}
+                  <code>failed</code> when events were left in place.
+                </li>
+                <li>
+                  <strong>Tests grew to 1,115</strong> across 68 test suites,
+                  with new coverage for leaving invited-guest events on Outlook.
+                </li>
+              </ul>
+            </Subsection>
+          </section>
+
+          <section className="space-y-6">
+            <header className="space-y-1">
+              <h2 className="text-2xl font-semibold tracking-tight">
                 v1.7.0 — Pick your cover photo, smarter automatic photos, photos load again
               </h2>
               <p className="text-sm text-muted-foreground">October 3, 2026</p>
