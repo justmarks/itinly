@@ -124,6 +124,115 @@ export function runStorageProviderContract(harness: ContractHarness): void {
       expect((await storage.getTrip("trip-1"))?.coverLocation).toBeUndefined();
     });
 
+    it("saveTrip syncs child rows: edits, removals, additions and cleared fields", async () => {
+      const base = makeTrip({
+        days: [
+          {
+            date: "2026-06-01",
+            dayOfWeek: "Mon",
+            city: "Paris",
+            segments: [
+              {
+                id: "seg-a",
+                type: "dinner",
+                title: "Dinner",
+                startTime: "19:00",
+                endTime: "21:00",
+                venueName: "Bistro",
+                source: "manual",
+                needsReview: false,
+                sortOrder: 0,
+              },
+              {
+                id: "seg-b",
+                type: "activity",
+                title: "Museum",
+                source: "manual",
+                needsReview: false,
+                sortOrder: 1,
+              },
+            ],
+          },
+          { date: "2026-06-02", dayOfWeek: "Tue", city: "", segments: [] },
+          { date: "2026-06-03", dayOfWeek: "Wed", city: "", segments: [] },
+          { date: "2026-06-04", dayOfWeek: "Thu", city: "", segments: [] },
+          { date: "2026-06-05", dayOfWeek: "Fri", city: "", segments: [] },
+        ],
+        todos: [
+          { id: "todo-1", text: "Pack", isCompleted: false, sortOrder: 0 },
+          { id: "todo-2", text: "Book taxi", isCompleted: false, sortOrder: 1 },
+        ],
+        places: [
+          { id: "place-1", name: "Louvre", sortOrder: 0, createdAt: "2026-05-09T10:00:00.000Z" },
+        ],
+        history: [
+          {
+            id: "h-1",
+            timestamp: "2026-05-09T10:00:00.000Z",
+            actor: { email: "owner@example.com" },
+            kind: "trip.update",
+            summary: "Created trip",
+          },
+        ],
+      });
+      await storage.saveTrip(base);
+
+      const edited = structuredClone(base);
+      // Edit one segment and clear an optional field on it.
+      const dinner = edited.days[0].segments[0];
+      dinner.title = "Late dinner";
+      delete dinner.endTime;
+      delete dinner.venueName;
+      // Move the other segment to another day.
+      const museum = edited.days[0].segments.splice(1, 1)[0];
+      edited.days[1].segments.push({ ...museum, sortOrder: 0 });
+      // Tick one todo, remove the other.
+      edited.todos = [{ ...edited.todos[0], isCompleted: true }];
+      // Add a place.
+      edited.places.push({
+        id: "place-2",
+        name: "Orsay",
+        sortOrder: 1,
+        createdAt: "2026-05-09T11:00:00.000Z",
+      });
+      // Append history.
+      edited.history.push({
+        id: "h-2",
+        timestamp: "2026-05-09T11:00:00.000Z",
+        actor: { email: "owner@example.com" },
+        kind: "trip.update",
+        summary: "Edited trip",
+      });
+      await storage.saveTrip(edited);
+
+      const fresh = (await storage.getTrip("trip-1"))!;
+      expect(fresh.days[0].segments).toHaveLength(1);
+      expect(fresh.days[0].segments[0].title).toBe("Late dinner");
+      expect(fresh.days[0].segments[0].startTime).toBe("19:00");
+      expect(fresh.days[0].segments[0].endTime).toBeUndefined();
+      expect(fresh.days[0].segments[0].venueName).toBeUndefined();
+      expect(fresh.days[1].segments.map((s) => s.id)).toEqual(["seg-b"]);
+      expect(fresh.todos).toEqual([
+        { id: "todo-1", text: "Pack", isCompleted: true, sortOrder: 0 },
+      ]);
+      expect(fresh.places.map((p) => p.id)).toEqual(["place-1", "place-2"]);
+      expect(fresh.history.map((h) => h.id)).toEqual(["h-1", "h-2"]);
+
+      // Clearing every child collection empties the tables.
+      await storage.saveTrip({
+        ...edited,
+        days: edited.days.map((d) => ({ ...d, segments: [] })),
+        todos: [],
+        places: [],
+        history: [],
+      });
+      const cleared = (await storage.getTrip("trip-1"))!;
+      expect(cleared.days.flatMap((d) => d.segments)).toEqual([]);
+      expect(cleared.todos).toEqual([]);
+      expect(cleared.places).toEqual([]);
+      expect(cleared.history).toEqual([]);
+    });
+
     it("returns deep clones — mutating retrieved trip doesn't affect storage", async () => {
       await storage.saveTrip(makeTrip());
       const trip = (await storage.getTrip("trip-1"))!;
@@ -221,6 +330,35 @@ export function runStorageProviderContract(harness: ContractHarness): void {
       await storage.saveProcessedEmails([makeEmail({ gmailMessageId: "b" })]);
       const fresh = await storage.getProcessedEmails();
       expect(fresh.map((e) => e.gmailMessageId)).toEqual(["b"]);
+    });
+
+    it("saveProcessedEmails updates changed rows and keeps unchanged ones", async () => {
+      await storage.saveProcessedEmails([
+        makeEmail({ gmailMessageId: "a" }),
+        makeEmail({
+          gmailMessageId: "b",
+          parseStatus: "failed",
+          parseError: "boom",
+          rawEmail: { subject: "S", from: "f@example.com", body: "x", receivedAt: "2026-05-09T10:00:00.000Z" },
+        }),
+      ]);
+      await storage.saveProcessedEmails([
+        makeEmail({ gmailMessageId: "a" }),
+        makeEmail({ gmailMessageId: "b", parseStatus: "parsed", tripId: undefined }),
+        makeEmail({ gmailMessageId: "c", parseStatus: "skipped" }),
+      ]);
+      const fresh = await storage.getProcessedEmails();
+      expect(fresh.map((e) => [e.gmailMessageId, e.parseStatus])).toEqual([
+        ["a", "parsed"],
+        ["b", "parsed"],
+        ["c", "skipped"],
+      ]);
+      const b = fresh.find((e) => e.gmailMessageId === "b")!;
+      expect(b.parseError).toBeUndefined();
+      expect(b.rawEmail).toBeUndefined();
+
+      await storage.saveProcessedEmails([]);
+      expect(await storage.getProcessedEmails()).toEqual([]);
     });
 
     it("returns deep clones — mutation doesn't affect storage", async () => {
