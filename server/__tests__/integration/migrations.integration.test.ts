@@ -33,7 +33,6 @@ const EXPECTED_TABLES = [
   "connections",
   // Upstash removal (0010):
   "share_snapshots",
-  "legacy_google_tokens",
 ];
 
 async function resetSchema(client: Client): Promise<void> {

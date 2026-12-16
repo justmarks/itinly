@@ -26,8 +26,8 @@ initMonitoring();
 
 const isProduction = config.nodeEnv === "production";
 
-// `createApp` is async — TokenStore, ShareRegistry and
-// PushSubscriptionStore hydrate from Postgres (when a database is
+// `createApp` is async — ShareRegistry and PushSubscriptionStore
+// hydrate from Postgres (when a database is
 // configured) before the server starts accepting requests. Without a
 // database, hydrate is a no-op.
 async function bootstrap(): Promise<void> {

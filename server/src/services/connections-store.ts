@@ -6,7 +6,7 @@
  * are AES-256-GCM encrypted at rest via the existing
  * `token-crypto.ts` helpers; reads decrypt on the way out. The store
  * is the canonical source of truth for provider tokens for any user
- * who signed in via Supabase Auth — the legacy `TokenStore` (`legacy_google_tokens`)
+ * who signed in via Supabase Auth — the legacy `TokenStore` (in memory)
  * still backs pre-Supabase Google sessions until phase 5 imports
  * them across.
  *

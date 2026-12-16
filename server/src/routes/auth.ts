@@ -296,7 +296,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Router {
       }
       // Need at least one storage backend. Supabase-authed users go
       // to ConnectionsStore (Postgres); legacy users go to TokenStore
-      // (Postgres). One must be available for the route to be useful.
+      // (in memory). One must be available for the route to be useful.
       const useConnections =
         req.authSource === "supabase" && !!connectionsStore;
       if (!useConnections && !tokenStore) {
@@ -383,7 +383,7 @@ export function createAuthRoutes(options: AuthRoutesOptions = {}): Router {
         //   - Supabase user → write to `connections` table (Phase 4c
         //     migration target). The email-scan path reads from
         //     here via the Phase 4b-2 resolver.
-        //   - Legacy Google user → write to TokenStore (Postgres). The
+        //   - Legacy Google user → write to TokenStore (in memory). The
         //     existing `requireGmailAuth` middleware reads from
         //     here and mints a per-request access token.
         let linkedAt: string | null = null;

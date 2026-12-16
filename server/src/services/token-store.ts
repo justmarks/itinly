@@ -8,36 +8,16 @@
  * Only legacy (pre-Supabase) Google sessions use this store; users who
  * sign in through Supabase Auth keep their tokens in `connections`.
  *
- * Two-layer design:
- *   1. In-memory `Map<userId, TokenEntry>` — primary read path; sync.
- *      Holds plaintext refresh tokens.
- *   2. Optional Postgres `legacy_google_tokens` table — write-through
- *      persistence. When present, `hydrate()` rebuilds the in-memory
- *      cache with one full-table read on startup; after that, the only
- *      database traffic is an upsert on a legacy sign-in. When absent,
- *      the store behaves as pure in-memory (dev / test behaviour).
- *      (This was an Upstash Redis hash until Dec 2026.)
- *
- * Writes to Postgres are best-effort (logged on failure). The in-memory
- * map is the authoritative source for the running process; Postgres is
- * the durable shadow that lets a fresh process bootstrap.
- *
- * Encryption at rest: when an encryption key is supplied, the
- * `refreshToken` field of each entry is AES-256-GCM-encrypted before
- * being written to Postgres. Other fields (userId, email, updatedAt) stay
- * plaintext for debuggability. On hydrate, the reader detects the
- * `v1:` prefix and decrypts; entries that pre-date encryption (no
- * prefix) are loaded as-is and re-encrypted on the user's next login.
- * If decryption fails for an entry (key mismatch / corruption), the
- * entry is logged and skipped — a single bad row doesn't block boot.
+ * In-memory only. This used to write through to an Upstash Redis hash,
+ * but those credentials were removed in the Oct 2026 key rotation, so
+ * production has been running it in memory since. It isn't worth a
+ * Postgres table: the legacy Google sign-in flow it serves is being
+ * deleted in phase 6 of `docs/backend-migration-plan.md`. A restart
+ * simply means a legacy user signs in again.
  */
 
 import { google } from "googleapis";
 import { config } from "../config/env";
-import { eq } from "drizzle-orm";
-import type { Db, DbClient } from "../db/client";
-import { legacyGoogleTokens } from "../db/schema";
-import { decryptToken, encryptToken, isEncrypted } from "./token-crypto";
 
 export interface TokenEntry {
   userId: string;
@@ -72,125 +52,6 @@ export interface TokenEntry {
 
 export class TokenStore {
   private tokens: Map<string, TokenEntry> = new Map();
-  private db: Db | null;
-  private encryptionKey: Buffer | null;
-
-  constructor(dbClient: DbClient | null = null, encryptionKey: Buffer | null = null) {
-    this.db = dbClient?.db ?? null;
-    this.encryptionKey = encryptionKey;
-  }
-
-  /**
-   * Build the at-rest representation of an entry: same shape as the
-   * in-memory entry, but with refresh tokens encrypted when a key is
-   * configured. Returned object is safe to persist.
-   */
-  private toStoredEntry(entry: TokenEntry): TokenEntry {
-    if (!this.encryptionKey) return entry;
-    return {
-      ...entry,
-      refreshToken: encryptToken(entry.refreshToken, this.encryptionKey),
-      ...(entry.gmailRefreshToken
-        ? {
-            gmailRefreshToken: encryptToken(
-              entry.gmailRefreshToken,
-              this.encryptionKey,
-            ),
-          }
-        : {}),
-    };
-  }
-
-  /**
-   * Pull every persisted entry into the in-memory cache. No-op when
-   * Postgres isn't configured. Call once at server startup.
-   */
-  async hydrate(): Promise<void> {
-    if (!this.db) return;
-    try {
-      const rows = await this.db.select().from(legacyGoogleTokens);
-      let skipped = 0;
-      for (const row of rows) {
-        const stored: TokenEntry = {
-          userId: row.userId,
-          refreshToken: row.refreshToken,
-          email: row.email,
-          updatedAt: row.updatedAt.toISOString(),
-          scopes: row.scopes ?? [],
-          ...(row.gmailRefreshToken
-            ? {
-                gmailRefreshToken: row.gmailRefreshToken,
-                gmailScopes: row.gmailScopes ?? [],
-                gmailUpdatedAt: row.gmailUpdatedAt?.toISOString(),
-              }
-            : {}),
-        };
-        const decrypted = this.decryptEntry(stored);
-        if (!decrypted) {
-          skipped += 1;
-          continue;
-        }
-        this.tokens.set(decrypted.userId, decrypted);
-      }
-      console.log(
-        `[token-store] hydrated ${this.tokens.size} entr${this.tokens.size === 1 ? "y" : "ies"} from Postgres${skipped ? ` (skipped ${skipped} undecryptable)` : ""}`,
-      );
-    } catch (err) {
-      console.warn(
-        "[token-store] hydrate failed, continuing without persisted tokens:",
-        err instanceof Error ? err.message : err,
-      );
-    }
-  }
-
-  /**
-   * Convert a stored (possibly encrypted) entry into the in-memory form. Returns null
-   * when the refresh token is encrypted but no key is configured, or
-   * when decryption fails (wrong key, corrupted ciphertext, rotated
-   * key). Callers should treat null as "skip this entry"; the user will
-   * have to sign in again, and the new entry will overwrite the bad
-   * one on their next login.
-   */
-  private decryptEntry(entry: TokenEntry): TokenEntry | null {
-    const primaryEncrypted = isEncrypted(entry.refreshToken);
-    const gmailEncrypted =
-      entry.gmailRefreshToken !== undefined &&
-      isEncrypted(entry.gmailRefreshToken);
-
-    if (!primaryEncrypted && !gmailEncrypted) {
-      // Pre-encryption legacy entry. Keep as-is — it'll get rewritten
-      // as encrypted on this user's next login.
-      return entry;
-    }
-    if (!this.encryptionKey) {
-      console.warn(
-        `[token-store] encrypted entry for ${entry.userId} but no TOKEN_ENCRYPTION_KEY configured — skipping`,
-      );
-      return null;
-    }
-    try {
-      const decrypted: TokenEntry = {
-        ...entry,
-        refreshToken: primaryEncrypted
-          ? decryptToken(entry.refreshToken, this.encryptionKey)
-          : entry.refreshToken,
-      };
-      if (gmailEncrypted && entry.gmailRefreshToken) {
-        decrypted.gmailRefreshToken = decryptToken(
-          entry.gmailRefreshToken,
-          this.encryptionKey,
-        );
-      }
-      return decrypted;
-    } catch (err) {
-      console.warn(
-        `[token-store] failed to decrypt entry for ${entry.userId} — skipping:`,
-        err instanceof Error ? err.message : err,
-      );
-      return null;
-    }
-  }
-
   /**
    * Store a user's primary-client refresh token after login. Preserves
    * any previously stored Gmail-client fields — the primary login flow
@@ -259,40 +120,9 @@ export class TokenStore {
     this.persist(entry);
   }
 
-  /**
-   * Internal: write `entry` to the in-memory map and fire-and-forget
-   * upsert to Postgres. Centralised here so `set` / `setGmail` /
-   * `clearGmail` stay short and consistent. We log but don't block the
-   * caller on database latency — the in-memory map is the authoritative
-   * copy for the running process. The stored copy holds the encrypted
-   * form when a key is configured; in-memory stays plaintext.
-   */
+  /** Internal: write `entry` to the in-memory map. */
   private persist(entry: TokenEntry): void {
     this.tokens.set(entry.userId, entry);
-    if (!this.db) return;
-    const stored = this.toStoredEntry(entry);
-    const values = {
-      email: stored.email,
-      refreshToken: stored.refreshToken,
-      scopes: stored.scopes,
-      gmailRefreshToken: stored.gmailRefreshToken ?? null,
-      gmailScopes: stored.gmailRefreshToken ? (stored.gmailScopes ?? []) : null,
-      gmailUpdatedAt:
-        stored.gmailRefreshToken && stored.gmailUpdatedAt
-          ? new Date(stored.gmailUpdatedAt)
-          : null,
-      updatedAt: new Date(stored.updatedAt),
-    };
-    this.db
-      .insert(legacyGoogleTokens)
-      .values({ userId: stored.userId, ...values })
-      .onConflictDoUpdate({ target: legacyGoogleTokens.userId, set: values })
-      .catch((err) =>
-        console.warn(
-          `[token-store] db upsert failed for ${entry.userId}:`,
-          err instanceof Error ? err.message : err,
-        ),
-      );
   }
 
   /** Get a stored refresh token by user ID. */
@@ -373,19 +203,9 @@ export class TokenStore {
   /** Remove a user's token. */
   remove(userId: string): void {
     this.tokens.delete(userId);
-    if (!this.db) return;
-    this.db
-      .delete(legacyGoogleTokens)
-      .where(eq(legacyGoogleTokens.userId, userId))
-      .catch((err) =>
-        console.warn(
-          `[token-store] db delete failed for ${userId}:`,
-          err instanceof Error ? err.message : err,
-        ),
-      );
   }
 
-  /** Clear all tokens (for testing). Does NOT touch Postgres. */
+  /** Clear all tokens (for testing). */
   clear(): void {
     this.tokens.clear();
   }

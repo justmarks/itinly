@@ -76,7 +76,7 @@
       "idx": 10,
       "version": "7",
       "when": 1779729019000,
-      "tag": "0010_share_snapshots_legacy_tokens",
+      "tag": "0010_share_snapshots",
       "breakpoints": true
     }
   ]

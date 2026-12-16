@@ -1,17 +1,12 @@
 # Refresh-token encryption at rest
 
-The API server stores OAuth refresh tokens in Postgres in two places:
+The API server stores OAuth refresh tokens in the Postgres
+`connections` table — tokens for users who signed in through Supabase
+Auth (Google or Microsoft, identity / email / calendar). (The legacy
+Google `TokenStore` keeps tokens in memory only and is deleted in phase
+6 of [`backend-migration-plan.md`](backend-migration-plan.md).)
 
-- **`connections`** — tokens for users who signed in through Supabase
-  Auth (Google or Microsoft, identity / email / calendar).
-- **`legacy_google_tokens`** — tokens held by `TokenStore` for legacy
-  (pre-Supabase) Google sessions. The server reads the whole table once
-  at boot and serves lookups from memory; it is written only when a
-  legacy user signs in or links Gmail. This table replaced the Upstash
-  Redis `tokens` hash in Dec 2026 and goes away with phase 6 of
-  [`backend-migration-plan.md`](backend-migration-plan.md).
-
-Both tables are owner-only under RLS, so the Supabase anon key can't
+The table is owner-only under RLS, so the Supabase anon key can't
 read them through PostgREST. RLS doesn't protect against a leaked
 database credential or backup, which is what encryption is for.
 
@@ -42,9 +37,9 @@ existing rows migrate without a maintenance window.
 ## Key rotation
 
 The current implementation supports a single active key. Rotating it
-invalidates every token encrypted under the old key — `TokenStore`
-logs and skips unreadable rows on boot, and affected users have to sign
-in again (after which their rows are rewritten under the new key). For
+invalidates every token encrypted under the old key, and affected users
+have to reconnect (after which their rows are rewritten under the new
+key). For
 the scale this app targets that's an acceptable manual recovery; if
 user counts grow, a multi-key (kid-tagged) rotation scheme would be the
 natural next step.
@@ -52,6 +47,6 @@ natural next step.
 ## Dev / test behaviour
 
 If `TOKEN_ENCRYPTION_KEY` is unset, tokens are stored as plaintext.
-Unit tests run without a database (in-memory stores); the integration
-suite (`pnpm --filter @itinly/server test:integration`) covers the
-Postgres write-through and the encryption paths.
+Unit tests run without a database; the integration suite
+(`pnpm --filter @itinly/server test:integration`) covers the
+`connections` encryption paths.

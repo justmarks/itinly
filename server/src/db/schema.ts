@@ -574,24 +574,3 @@ export const shareSnapshots = pgTable("share_snapshots", {
     .defaultNow(),
 });
 
-// Durable home for the legacy (pre-Supabase) Google sign-in refresh
-// tokens held by `TokenStore`. Previously an Upstash Redis hash. One row
-// per legacy Google user id. Refresh tokens are AES-256-GCM encrypted
-// when TOKEN_ENCRYPTION_KEY is set (same `v1:` format as before).
-// Supabase-authed users keep their tokens in `connections` instead, so
-// this table only shrinks over time and goes away with phase 6.
-// The server reads the whole table once at boot (hydrate) and serves
-// every lookup from memory, so the only steady-state IO is the
-// occasional upsert on a legacy sign-in.
-export const legacyGoogleTokens = pgTable("legacy_google_tokens", {
-  userId: text("user_id").primaryKey(),
-  email: text("email").notNull(),
-  refreshToken: text("refresh_token").notNull(),
-  scopes: text("scopes").array().notNull().default(sql`'{}'::text[]`),
-  gmailRefreshToken: text("gmail_refresh_token"),
-  gmailScopes: text("gmail_scopes").array(),
-  gmailUpdatedAt: timestamp("gmail_updated_at", { withTimezone: true }),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});

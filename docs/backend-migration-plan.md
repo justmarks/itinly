@@ -393,10 +393,11 @@ The one-way door.
   `registry-rebuild.ts`, related tests.
 - ~~If `TokenStore` is the only remaining Upstash consumer **and**
   latency is acceptable, move it to Postgres too and drop Upstash
-  entirely.~~ Done Dec 2026 (migration `0010`): `TokenStore` →
-  `legacy_google_tokens`, share previews → `share_snapshots`, and the
-  web app reads previews through `GET /shared/:token/preview`. Upstash
-  is no longer used; `share-snapshot-store.ts` stays (now Postgres).
+  entirely.~~ Done Dec 2026 (migration `0010`): share previews →
+  `share_snapshots`, read by the web app through
+  `GET /shared/:token/preview`; `TokenStore` is in-memory only until
+  phase 6 deletes it. Upstash is no longer used;
+  `share-snapshot-store.ts` stays (now Postgres).
 - Update privacy policy. Add hard-delete account endpoint that wipes
   all rows + revokes all stored provider tokens at Google + Microsoft.
 

@@ -79,8 +79,8 @@ export interface AppOptions {
 }
 
 /**
- * Async because TokenStore, ShareRegistry and PushSubscriptionStore
- * hydrate from Postgres on boot when a database is configured. Hydration is fire-and-forget-safe
+ * Async because ShareRegistry and PushSubscriptionStore hydrate from
+ * Postgres on boot when a database is configured. Hydration is fire-and-forget-safe
  * (failures fall back to in-memory), but awaiting here lets the entry
  * point start the listener with a warm cache so the very first
  * post-restart request doesn't miss.
@@ -208,7 +208,7 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
   // Encrypt refresh tokens at rest when TOKEN_ENCRYPTION_KEY is set.
   // Unset key = plaintext storage (legacy behaviour, fine for dev/test).
   const encryptionKey = loadEncryptionKey();
-  const tokenStore = new TokenStore(dbClient ?? null, encryptionKey);
+  const tokenStore = new TokenStore();
   // Phase 2: ShareRegistry now persists to Postgres via dbClient when
   // available. Without Postgres it's in-memory only — fine for dev /
   // tests, but production needs `DATABASE_URL` set to keep share
@@ -225,7 +225,6 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
 
   // Hydrate caches from Postgres. No-op without a database configured.
   await Promise.all([
-    tokenStore.hydrate(),
     shareRegistry.hydrate(),
     pushStore.hydrate(),
   ]);
