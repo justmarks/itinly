@@ -23,7 +23,7 @@ export default function PrivacyPage(): React.JSX.Element {
           <header className="space-y-2">
             <h1 className="text-3xl font-bold tracking-tight">Privacy Policy</h1>
             <p className="text-sm text-muted-foreground">
-              Effective Date: May 23, 2026
+              Effective Date: December 16, 2026
             </p>
           </header>
 
@@ -131,7 +131,9 @@ export default function PrivacyPage(): React.JSX.Element {
               <li>
                 <strong>A share registry.</strong> When you create a share
                 link, we store a record mapping that link&apos;s opaque ID to
-                the underlying trip so recipients can resolve the link.
+                the underlying trip so recipients can resolve the link, plus
+                the trip&apos;s title and dates so the link shows a preview
+                when it&apos;s pasted into a chat or email.
               </li>
               <li>
                 <strong>Operational logs and error reports.</strong> Our
@@ -179,7 +181,8 @@ export default function PrivacyPage(): React.JSX.Element {
               </li>
               <li>
                 <strong>Supabase</strong> — authentication broker and managed
-                Postgres database where your trip data is stored.
+                Postgres database where your trip data, encrypted refresh
+                tokens, and share links are stored.
               </li>
               <li>
                 <strong>Anthropic</strong> — email parsing via the Claude API
@@ -187,11 +190,6 @@ export default function PrivacyPage(): React.JSX.Element {
               </li>
               <li>
                 <strong>Vercel</strong> — hosting of the web application.
-              </li>
-              <li>
-                <strong>Upstash (Redis)</strong> — storage of encrypted
-                refresh tokens for connected integrations and the share
-                registry.
               </li>
               <li>
                 <strong>Sentry</strong> — error reporting (when configured).
