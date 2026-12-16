@@ -1,16 +1,24 @@
 /**
- * Manual Google OAuth redirect flow.
+ * Manual Google OAuth redirect flow for linking Gmail.
+ *
+ * Sign-in goes through Supabase Auth. Gmail is the exception: the
+ * restricted `gmail.readonly` scope lives on its own Google Cloud
+ * Console client (so the sign-in client stays off Google's CASA
+ * assessment), and Supabase can only drive one Google client. So the
+ * Connect Gmail button runs this hand-rolled redirect against the Gmail
+ * client, and the callback page posts the code to
+ * `POST /api/v1/auth/google/gmail`, which stores a `connections` row.
  *
  * We don't use `@react-oauth/google`'s popup auth-code flow because
  * Google Identity Services' `initCodeClient` doesn't honor
  * `prompt=consent` / `access_type=offline`. Without `prompt=consent`,
  * Google omits a refresh token on every sign-in *after* the first one,
  * which leaves returning users without a stored refresh token if their
- * original one is ever lost (Redis wipe, external revoke, etc.). Rolling
+ * original one is ever lost (external revoke, etc.). Rolling
  * our own URL is the only way to set those params, so that's what we do.
  *
  * Flow (production / localhost):
- *   1. User clicks "Sign in" → `startGoogleSignIn(returnTo)`
+ *   1. User clicks "Connect Gmail" → `startGmailLink(returnTo)`
  *   2. We stash a CSRF token + the post-login `returnTo` in a short-
  *      lived `SameSite=Lax; Secure` cookie (with a sessionStorage dual-
  *      write as a fallback for in-flight sign-ins from the previous
@@ -18,7 +26,7 @@
  *      and full-page-redirect to Google.
  *   3. Google bounces back to `/auth/callback?code=...&state=...`
  *   4. The callback page validates state.csrf against the cookie (or
- *      sessionStorage if the cookie is missing), calls our `login()`
+ *      sessionStorage if the cookie is missing), calls `linkGmail()`
  *      (which POSTs the code to the backend), and routes the user to
  *      `returnTo`.
  *
@@ -50,24 +58,8 @@
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 
 /**
- * Scopes requested at first sign-in against the *primary* OAuth client.
- * Kept minimal — only the identity scopes needed to authenticate the
- * user. Trip data lives in Supabase Postgres now (Phase 6 of the
- * backend-migration plan), so no Google data scope is needed at sign-in.
- * Calendar is added on demand via `requestAdditionalScopes` when the
- * user opts into calendar sync.
- *
- * `gmail.readonly` is NOT in this list — Gmail uses a separate OAuth
- * client (see `startGmailLink`) so the primary client doesn't have to
- * carry the restricted scope and trigger Google's CASA assessment.
- */
-export const INITIAL_SCOPES = ["openid", "email", "profile"];
-
-/**
- * Scopes requested when the user opts into email scanning. Granted by
- * the *Gmail* OAuth client (a separate Google Cloud Console project
- * client from the primary one), so the primary stays off the
- * restricted-scope path.
+ * Scopes requested from the *Gmail* OAuth client when the user opts
+ * into email scanning.
  */
 export const GMAIL_SCOPES = [
   "openid",
@@ -75,18 +67,6 @@ export const GMAIL_SCOPES = [
   "profile",
   "https://www.googleapis.com/auth/gmail.readonly",
 ];
-
-/** Scope required to scan Gmail for travel confirmations. */
-export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
-
-/** Scope required to push trip events to Google Calendar. */
-export const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
-
-/** Parses Google's space-separated `scope` response into an array. */
-export function parseScopeString(scope: string | null | undefined): string[] {
-  if (!scope) return [];
-  return scope.split(/\s+/).filter(Boolean);
-}
 
 const CSRF_KEY = "oauth_csrf";
 const RETURN_TO_KEY = "oauth_return_to";
@@ -137,10 +117,10 @@ function clearStateCookie(name: string): void {
 }
 
 /**
- * Tags an OAuth round-trip with which client/flow it belongs to so the
- * callback knows which exchange endpoint to hit. Defaults to "primary"
- * when absent (so older state blobs in flight during a deploy don't
- * break the callback). "gmail" routes through the Gmail OAuth client.
+ * Tags an OAuth round-trip with which client/flow it belongs to. Only
+ * "gmail" is started today; "primary" was the custom Google sign-in
+ * flow removed in Phase 6 and is kept in the type so the callback can
+ * recognise (and reject) a state blob from an in-flight legacy sign-in.
  */
 export type OAuthFlow = "primary" | "gmail";
 
@@ -250,16 +230,6 @@ interface BuildAuthUrlOptions {
   scopes: string[];
   returnTo: string;
   flow: OAuthFlow;
-  /**
-   * Whether to ask Google to extend the access token with previously
-   * granted scopes. We set this for the *primary* client (so an
-   * incremental Calendar grant doesn't drop earlier identity scopes
-   * or a prior Calendar grant on the same client) but NOT for the
-   * Gmail client — the Gmail flow stands alone, has no prior grants
-   * on the same client, and `include_granted_scopes` only unions
-   * within a single client anyway.
-   */
-  includeGrantedScopes: boolean;
 }
 
 function buildAuthUrl(opts: BuildAuthUrlOptions): string {
@@ -288,21 +258,8 @@ function buildAuthUrl(opts: BuildAuthUrlOptions): string {
     prompt: "consent",
     state,
   });
-  if (opts.includeGrantedScopes) {
-    params.set("include_granted_scopes", "true");
-  }
 
   return `${GOOGLE_AUTH_URL}?${params.toString()}`;
-}
-
-function getPrimaryClientId(): string {
-  const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
-  if (!clientId) {
-    throw new Error(
-      "NEXT_PUBLIC_GOOGLE_CLIENT_ID is not set — cannot start sign-in.",
-    );
-  }
-  return clientId;
 }
 
 function getGmailClientId(): string {
@@ -327,48 +284,13 @@ export function isGmailLinkConfigured(): boolean {
 }
 
 /**
- * Re-runs the OAuth redirect to add scopes to the user's *primary*
- * client grant. Used for Calendar — the user's already signed in,
- * then opts into Calendar sync, and we ask Google for the extra
- * scope on the same client.
- *
- * Pairs with `include_granted_scopes=true`: Google's consent screen
- * only prompts for the *new* scopes, and the resulting access token
- * covers everything the user has granted on this client. After the
- * callback, `login()` overwrites the stored auth state with the
- * cumulative scope set returned in the token response.
- *
- * **Do not pass `gmail.readonly`** — Gmail lives on a separate client.
- * Use `startGmailLink` for that.
- */
-export function requestAdditionalScopes(
-  additionalScopes: string[],
-  returnTo: string,
-): void {
-  if (additionalScopes.includes(GMAIL_SCOPE)) {
-    throw new Error(
-      "gmail.readonly cannot be requested on the primary client — use startGmailLink instead.",
-    );
-  }
-  const merged = Array.from(new Set([...INITIAL_SCOPES, ...additionalScopes]));
-  window.location.href = buildAuthUrl({
-    clientId: getPrimaryClientId(),
-    scopes: merged,
-    returnTo,
-    flow: "primary",
-    includeGrantedScopes: true,
-  });
-}
-
-/**
  * Kicks off the *Gmail* OAuth dance — a separate consent screen against
  * a separate Google Cloud Console client that holds only the restricted
- * `gmail.readonly` scope. Splitting this off from the primary client is
- * what keeps the primary client off the CASA-required path.
+ * `gmail.readonly` scope. Splitting this off from the Supabase sign-in client
+ * is what keeps that client off the CASA-required path.
  *
- * The user must already be signed in with the primary client before
- * calling this — the backend exchange endpoint requires primary auth
- * and verifies the Gmail consent returned the same Google account ID.
+ * The user must already be signed in — the backend exchange endpoint
+ * requires a Supabase session and stores the link against that user.
  */
 export function startGmailLink(returnTo: string): void {
   window.location.href = buildAuthUrl({
@@ -376,7 +298,6 @@ export function startGmailLink(returnTo: string): void {
     scopes: GMAIL_SCOPES,
     returnTo,
     flow: "gmail",
-    includeGrantedScopes: false,
   });
 }
 

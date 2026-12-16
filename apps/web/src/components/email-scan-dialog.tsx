@@ -205,9 +205,8 @@ export function EmailScanDialog({
   const [proposals, setProposals] = useState<NewTripProposal[]>([]);
 
   const isDemo = useDemoMode();
-  // Resolve the active email provider across both auth paths:
-  //   - Supabase user with an `email` connection → google or microsoft
-  //   - Legacy Gmail-linked user → google
+  // Resolve the active email provider:
+  //   - User with an `email` connection → google or microsoft
   //   - Demo mode → google
   //   - Nothing linked → null → render the "not-connected" step
   // The gate also drives the "Connect Gmail / Outlook" prompt below.

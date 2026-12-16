@@ -3,30 +3,20 @@
 /**
  * Resolves "which provider serves email / calendar features for this
  * user RIGHT NOW?" — the unified feature-gate the scan + sync UIs
- * use. Handles three populations:
+ * use. Reads the user's `/connections` rows:
  *
- *  1. Supabase-authed user with `/connections` rows (Phase 4b+) —
- *     return the provider that owns the most-recently-active
- *     connection for the capability. Microsoft-first when both
- *     exist (matches the server's resolver, so the UI's "what
- *     provider would this hit" matches what the server will do).
- *  2. Legacy Google-authed user with a Gmail link in `TokenStore`
- *     (pre-Phase-4c) — `useAuth().hasGmailLink` is true → email
- *     resolves to Google. Calendar resolves to Google when
- *     `hasScope(CALENDAR_SCOPE)` is true.
- *  3. No link of any kind — return null. Caller renders a
- *     "Connect …" advertisement pointing at /settings/account.
- *
- * The legacy branches let users on the old auth flow keep using
- * the features without re-linking, which matters until Phase 5
- * migration finishes.
+ *  - Active connection(s) for the capability → return the provider.
+ *    Microsoft-first when both exist (matches the server's resolver,
+ *    so the UI's "what provider would this hit" matches what the
+ *    server will do).
+ *  - None → return null. Caller renders a "Connect …" advertisement
+ *    pointing at /settings/account.
  */
 
 import { useMemo } from "react";
 import { useConnections } from "@itinly/api-client";
 import { useAuth } from "@/lib/auth";
 import { useDemoMode } from "@/lib/demo";
-import { CALENDAR_SCOPE } from "@/lib/oauth";
 
 export type EmailProvider = "google" | "microsoft";
 export type CalendarProvider = "google" | "microsoft";
@@ -46,10 +36,9 @@ interface ActiveProviderResult<TProvider> {
 export function useActiveEmailProvider(
   enabled = true,
 ): ActiveProviderResult<EmailProvider> {
-  const { hasGmailLink, isAuthenticated } = useAuth();
+  const { isAuthenticated } = useAuth();
   const isDemo = useDemoMode();
-  // Skip the /connections fetch when no auth path could possibly
-  // serve email — saves a network call on the marketing / login
+  // Skip the /connections fetch when signed out — saves a network call on the marketing / login
   // pages. Demo mode short-circuits below anyway.
   const {
     data: connectionsData,
@@ -61,12 +50,6 @@ export function useActiveEmailProvider(
       // Demo mode acts as if everything is connected via Google so
       // the scan UI fully renders without real auth.
       return { provider: "google", isLoading: false };
-    }
-    if (hasGmailLink) {
-      // Legacy Gmail link path (TokenStore). Even if the user has
-      // since linked an Outlook connection, the legacy link still
-      // works — but Microsoft-first matches the server resolver, so
-      // we check connections first.
     }
     if (connectionsData) {
       const emailRows = connectionsData.connections.filter(
@@ -80,20 +63,15 @@ export function useActiveEmailProvider(
         return { provider: "google", isLoading: false };
       }
     }
-    // No connections-row match. Fall back to legacy Gmail link.
-    if (hasGmailLink) {
-      return { provider: "google", isLoading: false };
-    }
     return { provider: null, isLoading };
-  }, [isDemo, hasGmailLink, connectionsData, isLoading]);
+  }, [isDemo, connectionsData, isLoading]);
 }
 
 export function useActiveCalendarProvider(
   enabled = true,
 ): ActiveProviderResult<CalendarProvider> {
-  const { hasScope, isAuthenticated } = useAuth();
+  const { isAuthenticated } = useAuth();
   const isDemo = useDemoMode();
-  const legacyCalendarGranted = hasScope(CALENDAR_SCOPE);
   const {
     data: connectionsData,
     isLoading,
@@ -111,11 +89,8 @@ export function useActiveCalendarProvider(
         return { provider: "google", isLoading: false };
       }
     }
-    if (legacyCalendarGranted) {
-      return { provider: "google", isLoading: false };
-    }
     return { provider: null, isLoading };
-  }, [isDemo, legacyCalendarGranted, connectionsData, isLoading]);
+  }, [isDemo, connectionsData, isLoading]);
 }
 
 interface ConnectedProvidersResult<TProvider> {
@@ -135,9 +110,8 @@ interface ConnectedProvidersResult<TProvider> {
 export function useConnectedCalendarProviders(
   enabled = true,
 ): ConnectedProvidersResult<CalendarProvider> {
-  const { hasScope, isAuthenticated } = useAuth();
+  const { isAuthenticated } = useAuth();
   const isDemo = useDemoMode();
-  const legacyCalendarGranted = hasScope(CALENDAR_SCOPE);
   const { data, isLoading } = useConnections(
     enabled && isAuthenticated && !isDemo,
   );
@@ -152,13 +126,12 @@ export function useConnectedCalendarProviders(
         }
       }
     }
-    if (legacyCalendarGranted) set.add("google");
     // Microsoft-first ordering matches the server resolver.
     const providers: CalendarProvider[] = [];
     if (set.has("microsoft")) providers.push("microsoft");
     if (set.has("google")) providers.push("google");
     return { providers, isLoading };
-  }, [isDemo, legacyCalendarGranted, data, isLoading]);
+  }, [isDemo, data, isLoading]);
 }
 
 /**
@@ -169,7 +142,7 @@ export function useConnectedCalendarProviders(
 export function useConnectedEmailProviders(
   enabled = true,
 ): ConnectedProvidersResult<EmailProvider> {
-  const { hasGmailLink, isAuthenticated } = useAuth();
+  const { isAuthenticated } = useAuth();
   const isDemo = useDemoMode();
   const { data, isLoading } = useConnections(
     enabled && isAuthenticated && !isDemo,
@@ -185,12 +158,11 @@ export function useConnectedEmailProviders(
         }
       }
     }
-    if (hasGmailLink) set.add("google");
     const providers: EmailProvider[] = [];
     if (set.has("microsoft")) providers.push("microsoft");
     if (set.has("google")) providers.push("google");
     return { providers, isLoading };
-  }, [isDemo, hasGmailLink, data, isLoading]);
+  }, [isDemo, data, isLoading]);
 }
 
 /**

@@ -6,9 +6,7 @@
  * are AES-256-GCM encrypted at rest via the existing
  * `token-crypto.ts` helpers; reads decrypt on the way out. The store
  * is the canonical source of truth for provider tokens for any user
- * who signed in via Supabase Auth — the legacy `TokenStore` (Redis)
- * still backs pre-Supabase Google sessions until phase 5 imports
- * them across.
+ * who signed in via Supabase Auth, which since Phase 6 is everyone.
  *
  * Semantics:
  * - `upsert` is the safe write path: same `(user, provider,
@@ -251,9 +249,8 @@ export class ConnectionsStore {
   private decrypt(ciphertext: string | null): string | undefined {
     if (!ciphertext) return undefined;
     if (!this.encryptionKey) return ciphertext;
-    // Legacy plaintext entries (encryption added later) are detected
-    // by their lack of the `v1:` prefix — matches the TokenStore
-    // back-compat path.
+    // Plaintext entries written before encryption was enabled are
+    // detected by their lack of the `v1:` prefix.
     if (!isEncrypted(ciphertext)) return ciphertext;
     return decryptToken(ciphertext, this.encryptionKey);
   }

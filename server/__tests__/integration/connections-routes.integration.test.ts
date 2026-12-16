@@ -364,12 +364,6 @@ describe("/api/v1/connections", () => {
       expect(res.status).toBe(400);
     });
 
-    // The legacy-auth-path rejection is a tiny branch (3 lines) that
-    // requires a Google-userinfo mock to exercise via integration —
-    // not worth the harness complexity. Verified by `LEGACY_AUTH_PATH`
-    // being the only `res.status(400).json({code: ...})` site in
-    // routes/connections.ts.
-
     it("drops Google-shaped tokens when writing to a microsoft row", async () => {
       // Production failure mode: the auth-callback link flow can leak
       // the previous Google OAuth round's tokens into the new

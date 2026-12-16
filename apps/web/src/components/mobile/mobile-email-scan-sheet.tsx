@@ -131,9 +131,8 @@ function ScanBody({
   onClose: () => void;
 }): React.JSX.Element {
   const isDemo = useDemoMode();
-  // Resolve the active email provider across both auth paths:
-  //   - Supabase user with an `email` connection → google or microsoft
-  //   - Legacy Gmail-linked user → google
+  // Resolve the active email provider:
+  //   - User with an `email` connection → google or microsoft
   //   - Demo mode → google
   //   - Nothing linked → null → render the "not-connected" step
   //
@@ -203,8 +202,7 @@ function ScanBody({
   const createTrip = useCreateTrip();
 
   // Initial step:
-  //  - we know the user has nothing linked → not-connected (Supabase
-  //    users with no provider connection AND no legacy Gmail link)
+  //  - we know the user has nothing linked → not-connected
   //  - we know they're still loading → verifying
   //  - we know they're linked → verifying (queries refute below if stale)
   // The transition effect promotes to config / review (or bounces to

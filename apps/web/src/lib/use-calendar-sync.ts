@@ -6,7 +6,6 @@ import { useApiClient, useTripCalendarSync } from "@itinly/api-client";
 import { toast } from "sonner";
 import { describeError } from "@/lib/api-error";
 import { useDemoMode } from "@/lib/demo";
-import { CALENDAR_SCOPE, requestAdditionalScopes } from "@/lib/oauth";
 import {
   useActiveCalendarProvider,
   useConnectedCalendarProviders,
@@ -77,7 +76,6 @@ export function useCalendarSync(trip: CalendarSyncTrip) {
   // Resolve "is there ANY calendar provider linked for this user?":
   //   - Demo → google (mocks everything)
   //   - Supabase user with a `calendar` connection (google or microsoft)
-  //   - Legacy Google user with `hasScope(CALENDAR_SCOPE)`
   //   - Nothing → null → gate stays closed and the UI renders the
   //     Connect CTA / NotConnectedNotice
   const { provider: activeCalendarProvider } = useActiveCalendarProvider();
@@ -148,11 +146,6 @@ export function useCalendarSync(trip: CalendarSyncTrip) {
     } finally {
       setLoadingCalendars(false);
     }
-  };
-
-  const requestCalendarScope = (): void => {
-    const returnTo = window.location.pathname + window.location.search;
-    requestAdditionalScopes([CALENDAR_SCOPE], returnTo);
   };
 
   // Invalidate the per-user sync query (calendarId + segmentEventMap)
@@ -272,7 +265,6 @@ export function useCalendarSync(trip: CalendarSyncTrip) {
     calendars,
     loadingCalendars,
     loadCalendars,
-    requestCalendarScope,
     sync,
     refresh,
     unsync,

@@ -383,6 +383,19 @@ see; the bar for correctness is highest here.
 
 The one-way door.
 
+> **Status (2026-12):** done in code. `DriveStorage` and the Drive
+> helpers were removed earlier; the legacy Google sign-in flow
+> (`POST /auth/google`, `/auth/refresh`, `/auth/scopes`, `GET`/`DELETE
+> /auth/google/gmail`, the Google-userinfo branch of `requireAuth`,
+> `requireGmailAuth`, `TokenStore`) is gone, and `DELETE
+> /api/v1/account` hard-deletes a user. `share-fanout.ts` and
+> `share-registry.ts` stayed: they're the live sharing logic, now
+> Postgres-backed, not Drive leftovers. Upstash stays only for
+> `ShareSnapshotStore` (share-link unfurl previews), per the
+> "otherwise keep Upstash for that one purpose" rule below. Still
+> manual: drop the `drive.file` scope from the Google Cloud Console
+> OAuth client.
+
 **Build:**
 - Final notice email + 7-day grace.
 - Disable legacy auth flow (delete the alternate path in `app.ts`).

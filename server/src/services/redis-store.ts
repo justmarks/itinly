@@ -1,7 +1,7 @@
 /**
  * Thin wrapper around the Upstash Redis REST client. Exposes the
- * hash-based read/write/delete operations TokenStore and ShareRegistry
- * use to persist their entries.
+ * hash-based read/write/delete operations the share-snapshot store
+ * uses to publish unfurl-preview metadata.
  *
  * The whole module is a no-op when `UPSTASH_REDIS_REST_URL` /
  * `UPSTASH_REDIS_REST_TOKEN` aren't set: `createRedisStore()` returns
@@ -11,8 +11,7 @@
  * vars are populated.
  *
  * Schema (hashes):
- *   tokens         field=userId        value=JSON(TokenEntry)
- *   shares         field=shareToken    value=JSON(ShareEntry)
+ *   share-snapshots  field=shareToken  value=JSON(ShareSnapshot)
  *
  * Why hashes: a single HGETALL on startup pulls every entry in one
  * round-trip — much cheaper than scanning N individual keys via the

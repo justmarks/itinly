@@ -22,50 +22,23 @@ export interface AuthUser {
   picture?: string;
 }
 
-/**
- * Tracks whether the user has linked their Gmail OAuth client (a
- * separate Google Cloud Console client from the primary one — see
- * `lib/oauth.ts` for the rationale). The link is stored server-side
- * (the Gmail refresh token never leaves the server), so the frontend
- * just keeps a presence bit + scope list to drive UI gating.
- */
-interface GmailLinkState {
-  scopes: string[];
-  linkedAt: string | null;
-}
-
 interface AuthState {
   user: AuthUser | null;
+  /** Supabase access token (JWT), sent as `Authorization: Bearer …`. */
   accessToken: string | null;
-  refreshToken: string | null;
-  expiresAt: number | null;
-  /**
-   * OAuth scopes Google has actually granted on the *primary* client.
-   * Derived from the `scope` field in the token-exchange response.
-   * Drives feature gating for Calendar — features whose scope isn't
-   * here show a "connect" CTA instead of running. Gmail is tracked
-   * separately on `gmail` because it lives on a different OAuth client.
-   */
-  scopes: string[];
-  /** Null when the user hasn't linked Gmail. */
-  gmail: GmailLinkState | null;
 }
 
 interface AuthContextValue extends AuthState {
   isAuthenticated: boolean;
   isLoading: boolean;
-  hasScope: (scope: string) => boolean;
-  hasGmailLink: boolean;
-  login: (googleAuthCode: string, redirectUri?: string) => Promise<void>;
   /**
    * Exchange an authorization code from the *Gmail* OAuth client for a
-   * server-side Gmail link. The user must already be signed in with
-   * the primary client; the backend verifies both halves point at the
-   * same Google account before persisting.
+   * server-side Gmail `connections` row. The Gmail client is separate
+   * from Supabase sign-in so the sign-in client stays off Google's
+   * CASA-restricted path (see `lib/oauth.ts`). The user must already be
+   * signed in.
    */
   linkGmail: (googleAuthCode: string, redirectUri?: string) => Promise<void>;
-  /** Drop the user's Gmail link (server-side + local state). */
-  unlinkGmail: () => Promise<void>;
   logout: () => void;
 }
 
@@ -73,59 +46,51 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 const STORAGE_KEY = "itinly-auth";
 /** Predecessor key from before the `@travel-app/*` → `@itinly/*` rename.
- *  `loadAuth` migrates the value on first read so existing sessions
- *  survive — without this, every active user would be logged out. */
+ *  Only ever held legacy Google-flow sessions; `loadAuth` deletes it. */
 const LEGACY_STORAGE_KEY = "travel-app-auth";
 
 const EMPTY_AUTH: AuthState = {
   user: null,
   accessToken: null,
-  refreshToken: null,
-  expiresAt: null,
-  scopes: [],
-  gmail: null,
 };
+
+/**
+ * Supabase access tokens are JWTs (three base64url segments). The
+ * legacy custom Google flow removed in Phase 6 stored an opaque Google
+ * access token (`ya29.…`) plus a `refreshToken` under the same key —
+ * the API now rejects those, so treat such an entry as signed out
+ * rather than rendering a "signed in" UI where every request 401s.
+ */
+function isSupabaseAccessToken(token: unknown): token is string {
+  if (typeof token !== "string") return false;
+  const parts = token.split(".");
+  return (
+    parts.length === 3 &&
+    parts.every((p) => p.length > 0 && /^[A-Za-z0-9_-]+$/.test(p))
+  );
+}
 
 function loadAuth(): AuthState {
   if (typeof window === "undefined") return EMPTY_AUTH;
   try {
-    // One-shot migration: copy the legacy key forward, then delete it.
-    // After the first load on the renamed build, every subsequent read
-    // hits the new key directly.
-    const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (legacyRaw && !localStorage.getItem(STORAGE_KEY)) {
-      localStorage.setItem(STORAGE_KEY, legacyRaw);
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
-    } else if (legacyRaw) {
-      // New key already populated (multi-tab race or partial migration);
-      // just clear the stale legacy entry.
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
-    }
+    // Pre-rename key from the legacy Google flow era — never holds a
+    // usable Supabase session, so just drop it.
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
 
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return EMPTY_AUTH;
-    const parsed = JSON.parse(raw) as Partial<AuthState>;
-    // `scopes` and `gmail` were added after launch; pre-existing
-    // localStorage entries won't have them. Coerce to safe defaults so
-    // feature gates fall back to the "needs to grant" / "needs to link"
-    // state — the user will re-auth or re-link on their next restricted-
-    // feature click and the fields will populate.
-    return {
-      user: parsed.user ?? null,
-      accessToken: parsed.accessToken ?? null,
-      refreshToken: parsed.refreshToken ?? null,
-      expiresAt: parsed.expiresAt ?? null,
-      scopes: Array.isArray(parsed.scopes) ? parsed.scopes : [],
-      gmail:
-        parsed.gmail &&
-        typeof parsed.gmail === "object" &&
-        Array.isArray((parsed.gmail as GmailLinkState).scopes)
-          ? {
-              scopes: (parsed.gmail as GmailLinkState).scopes,
-              linkedAt: (parsed.gmail as GmailLinkState).linkedAt ?? null,
-            }
-          : null,
+    const parsed = JSON.parse(raw) as Partial<AuthState> & {
+      refreshToken?: unknown;
     };
+    if (
+      !parsed.user ||
+      !isSupabaseAccessToken(parsed.accessToken) ||
+      parsed.refreshToken
+    ) {
+      localStorage.removeItem(STORAGE_KEY);
+      return EMPTY_AUTH;
+    }
+    return { user: parsed.user, accessToken: parsed.accessToken };
   } catch {
     return EMPTY_AUTH;
   }
@@ -141,15 +106,9 @@ function saveAuth(state: AuthState) {
 }
 
 /**
- * Build an AuthState from a Supabase session. The provider-side bits
- * (`scopes`, `gmail`) are intentionally left empty here — they're
- * populated separately:
- *   - `scopes` from the `connections` table after sign-in (Phase 4
- *     connector wiring will hydrate it; for now the legacy `/auth/scopes`
- *     bootstrap effect keeps working for users still on the legacy
- *     access-token path)
- *   - `gmail` from the dedicated `/auth/google/gmail` link flow, which
- *     stays on its own OAuth client for CASA reasons
+ * Build an AuthState from a Supabase session. Which mailboxes and
+ * calendars the user has linked lives server-side in `connections`
+ * (read via `useConnections`), not here.
  *
  * Microsoft accounts: Supabase's OIDC userinfo for Azure AD doesn't
  * include `avatar_url` (Microsoft doesn't surface the profile photo
@@ -247,19 +206,11 @@ function authStateFromSupabaseSession(session: Session): AuthState {
       name,
       picture,
     },
-    // The API client sends this as `Authorization: Bearer ...`. The
-    // server's `requireAuth` middleware (Phase 3 commit 3) recognises
-    // Supabase JWTs by shape and validates them via the project's
-    // JWKS — so the same `accessToken` field on AuthState backs both
-    // sign-in paths during the coexistence window.
+    // The API client sends this as `Authorization: Bearer ...`; the
+    // server's `requireAuth` validates it against the project's JWKS.
+    // Supabase refreshes it internally (`autoRefreshToken: true`) and
+    // `onAuthStateChange` pushes the new one into state.
     accessToken: session.access_token,
-    // Supabase handles refresh internally via its own
-    // `autoRefreshToken: true`; we don't need a frontend timer.
-    // Storing the refresh token would be redundant.
-    refreshToken: null,
-    expiresAt: session.expires_at ? session.expires_at * 1000 : null,
-    scopes: [],
-    gmail: null,
   };
 }
 
@@ -274,14 +225,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     setIsLoading(false);
   }, []);
 
-  // Phase 3b: subscribe to Supabase auth state changes. When a session
-  // is present, it takes precedence over the legacy localStorage
-  // AuthState — the API client picks up the Supabase JWT via
-  // `state.accessToken` and the server-side `requireAuth` middleware
-  // routes JWT-shaped tokens through the Supabase validator
-  // (phase 3 commit 3). When no Supabase session exists, we keep the
-  // legacy AuthState intact so existing users continue working
-  // through the cutover.
+  // Subscribe to Supabase auth state changes. The localStorage copy
+  // loaded above only exists so a returning user renders signed-in on
+  // first paint; the live Supabase session overwrites it as soon as
+  // `getSession()` resolves.
   useEffect(() => {
     const supabase = getSupabaseClient();
     if (!supabase) return;
@@ -345,10 +292,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
           setState(authStateFromSupabaseSession(session));
           maybeFetchMicrosoftAvatar(session);
         } else if (event === "SIGNED_OUT") {
-          // Supabase sign-out should also clear legacy auth state so
-          // the user lands in a clean "signed out" UI. The dual-path
-          // user menu only triggers one of the two sign-outs at a
-          // time; this branch covers the Supabase side.
+          // Sign-out (here, in another tab, or by Supabase's own
+          // session expiry) lands the user in a clean signed-out UI.
           setState(EMPTY_AUTH);
           // Wipe the React-Query persistence cache — same reason as in
           // logout() above. Catches sign-outs that originate from
@@ -377,126 +322,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     }
   }, [state, isLoading]);
 
-  // Bootstrap scope list from the server when we don't have one yet.
-  // Covers two cases:
-  //   1. Users who signed in before scope tracking shipped — their
-  //      localStorage has no `scopes` field, but their Google token
-  //      may already cover Gmail / Calendar from the old all-at-once
-  //      consent screen.
-  //   2. Edge cases where Google's code-exchange response omitted the
-  //      `scope` field on a fresh login.
-  // Fetches /auth/scopes (server uses tokeninfo to introspect the
-  // access token authoritatively), then merges into state. Skipped
-  // when scopes is already populated to avoid an extra request on
-  // every mount.
-  useEffect(() => {
-    if (isLoading) return;
-    if (!state.accessToken) return;
-    if (state.scopes.length > 0) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch(`${API_BASE_URL}/auth/scopes`, {
-          headers: { Authorization: `Bearer ${state.accessToken}` },
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (cancelled || !Array.isArray(data.scopes)) return;
-        if (data.scopes.length === 0) return;
-        setState((prev) => ({
-          ...prev,
-          scopes: Array.from(new Set([...prev.scopes, ...data.scopes])),
-        }));
-      } catch {
-        // Best-effort; the user can still re-grant scopes manually.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [isLoading, state.accessToken, state.scopes.length]);
-
-  // Auto-refresh token before expiry
-  useEffect(() => {
-    if (!state.refreshToken || !state.expiresAt) return;
-
-    const msUntilExpiry = state.expiresAt - Date.now();
-    // Refresh 5 minutes before expiry
-    const refreshIn = Math.max(msUntilExpiry - 5 * 60 * 1000, 0);
-
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch(`${API_BASE_URL}/auth/refresh`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ refreshToken: state.refreshToken }),
-        });
-        if (!res.ok) throw new Error("Refresh failed");
-        const data = await res.json();
-        setState((prev) => ({
-          ...prev,
-          accessToken: data.accessToken,
-          expiresAt: data.expiresAt,
-        }));
-      } catch {
-        // If refresh fails, log the user out
-        setState(EMPTY_AUTH);
-      }
-    }, refreshIn);
-
-    return () => clearTimeout(timer);
-  }, [state.refreshToken, state.expiresAt]);
-
-  const login = useCallback(async (googleAuthCode: string, redirectUri?: string) => {
-    const res = await fetch(`${API_BASE_URL}/auth/google`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: googleAuthCode, redirectUri }),
-    });
-
-    if (!res.ok) {
-      const body = await res.json();
-      throw new Error(body.error || "Login failed");
-    }
-
-    const data = await res.json();
-    setState(() => {
-      // Trust `data.scopes` directly — the server reconciled tokeninfo
-      // (authoritative on what's currently granted) with the stored
-      // set. Don't union with the previous frontend state: if the user
-      // revoked a scope in their Google Account and signs back in, we
-      // need to drop the stale entry, not preserve it.
-      const newScopes = Array.isArray(data.scopes) ? data.scopes : [];
-      const gmailFromServer: GmailLinkState | null = data.gmail
-        ? {
-            scopes: Array.isArray(data.gmail.scopes) ? data.gmail.scopes : [],
-            linkedAt: data.gmail.linkedAt ?? null,
-          }
-        : null;
-      return {
-        user: data.user,
-        accessToken: data.accessToken,
-        refreshToken: data.refreshToken,
-        expiresAt: data.expiresAt,
-        scopes: newScopes,
-        gmail: gmailFromServer,
-      };
-    });
-  }, []);
-
   const linkGmail = useCallback(
     async (googleAuthCode: string, redirectUri?: string) => {
-      // We need primary auth to attach the Gmail link to the right
-      // user record. `linkGmail` is only ever called from the OAuth
-      // callback, by which point `login()` has already run — so the
-      // access token from React state is fresh enough.
-      const accessToken =
-        // The closure captures the previous state, so read from
-        // localStorage as a fallback to handle the re-mount case where
-        // the callback page rendered before the state hydrated.
-        loadAuth().accessToken;
+      // `linkGmail` runs from the OAuth callback page, which can
+      // render before the Supabase session has hydrated React state —
+      // so ask Supabase for the current session directly.
+      const supabase = getSupabaseClient();
+      const { data } = supabase
+        ? await supabase.auth.getSession()
+        : { data: { session: null } };
+      const accessToken = data.session?.access_token ?? null;
       if (!accessToken) {
-        throw new Error("Sign in with Google first, then link Gmail.");
+        throw new Error("Sign in first, then link Gmail.");
       }
       const res = await fetch(`${API_BASE_URL}/auth/google/gmail`, {
         method: "POST",
@@ -510,35 +347,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
         const body = await res.json().catch(() => ({}));
         throw new Error(body.error || "Linking Gmail failed");
       }
-      const data = await res.json();
-      setState((prev) => ({
-        ...prev,
-        gmail: {
-          scopes: Array.isArray(data.scopes) ? data.scopes : [],
-          linkedAt: data.linkedAt ?? null,
-        },
-      }));
     },
     [],
   );
-
-  const unlinkGmail = useCallback(async () => {
-    const accessToken = loadAuth().accessToken;
-    if (!accessToken) {
-      // Nothing to do server-side without auth, but clear local state
-      // so the UI flips to the unlinked state immediately.
-      setState((prev) => ({ ...prev, gmail: null }));
-      return;
-    }
-    await fetch(`${API_BASE_URL}/auth/google/gmail`, {
-      method: "DELETE",
-      headers: { Authorization: `Bearer ${accessToken}` },
-    }).catch(() => {
-      // Best-effort: even if the server call fails (network, expired
-      // token), we still clear local state so the UI doesn't lie.
-    });
-    setState((prev) => ({ ...prev, gmail: null }));
-  }, []);
 
   const logout = useCallback(() => {
     setState(EMPTY_AUTH);
@@ -553,9 +364,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
         // Safari private mode etc. — nothing useful to do here.
       }
     }
-    // Phase 3b: also sign out of Supabase if the user came in through
-    // that path. No-op when Supabase isn't configured or there's no
-    // active Supabase session.
+    // Sign out of Supabase too. No-op when Supabase isn't configured
+    // or there's no active session.
     const supabase = getSupabaseClient();
     if (supabase) {
       void supabase.auth.signOut().catch(() => {
@@ -566,24 +376,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     }
   }, []);
 
-  const hasScope = useCallback(
-    (scope: string) => state.scopes.includes(scope),
-    [state.scopes],
-  );
-
   const value = useMemo<AuthContextValue>(
     () => ({
       ...state,
       isAuthenticated: !!state.user && !!state.accessToken,
       isLoading,
-      hasScope,
-      hasGmailLink: !!state.gmail,
-      login,
       linkGmail,
-      unlinkGmail,
       logout,
     }),
-    [state, isLoading, hasScope, login, linkGmail, unlinkGmail, logout],
+    [state, isLoading, linkGmail, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
