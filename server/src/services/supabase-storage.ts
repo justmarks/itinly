@@ -37,6 +37,7 @@ import {
 import type { StorageProvider } from "./storage";
 import type { ProcessedEmail } from "./processed-email";
 import type { Db } from "../db/client";
+import { diffRows, excludedSet } from "./row-diff";
 import {
   trips as tripsTable,
   segments as segmentsTable,
@@ -182,10 +183,11 @@ export class SupabaseStorage implements StorageProvider {
     const createdAt = new Date(trip.createdAt);
 
     // Single transaction so either every child table is consistent
-    // with the parent row or nothing changes. Phase 1 chooses
-    // correctness over write-amplification (replace-all of segments /
-    // todos / history per save). Phase 2+ can optimise to per-row
-    // diffs once we have multi-second history arrays in the wild.
+    // with the parent row or nothing changes. Child tables are synced
+    // with a per-row diff (see `syncTripChildRows`) rather than
+    // delete-all + re-insert-all: a todo tick or segment edit used to
+    // rewrite every segment / todo / place / history row on the trip,
+    // which was the bulk of this app's Postgres write volume.
     await this.db.transaction(async (tx) => {
       // calendarId / calendarEventId moved to `trip_user_calendar_syncs`
       // in migration 0007. We stop writing the legacy columns here so
@@ -223,41 +225,34 @@ export class SupabaseStorage implements StorageProvider {
           },
         });
 
-      // Replace child rows: simpler than diffing and provably
-      // correct. The transaction makes it atomic.
-      await tx.delete(segmentsTable).where(eq(segmentsTable.tripId, trip.id));
-      const segmentRowsToInsert = trip.days.flatMap((day) =>
-        day.segments.map((seg) => segmentToRow(seg, day.date, trip.id)),
-      );
-      if (segmentRowsToInsert.length > 0) {
-        await tx.insert(segmentsTable).values(segmentRowsToInsert);
-      }
-
-      await tx.delete(todosTable).where(eq(todosTable.tripId, trip.id));
-      if (trip.todos.length > 0) {
-        await tx.insert(todosTable).values(
-          trip.todos.map((t) => todoToRow(t, trip.id)),
-        );
-      }
-
-      await tx.delete(placesTable).where(eq(placesTable.tripId, trip.id));
+      const now = new Date();
       // `places` is required on the current Trip type, but defensive `??`
       // here protects against legacy callers that round-trip a Trip
       // through `JSON.parse(JSON.stringify(...))` against a pre-v3 fixture
       // (which the read path would also migrate before handing back).
-      const placesToInsert = trip.places ?? [];
-      if (placesToInsert.length > 0) {
-        await tx.insert(placesTable).values(
-          placesToInsert.map((p) => placeToRow(p, trip.id, this.userId)),
-        );
-      }
-
-      await tx.delete(historyTable).where(eq(historyTable.tripId, trip.id));
-      if (trip.history.length > 0) {
-        await tx.insert(historyTable).values(
-          trip.history.map((h) => historyToRow(h, trip.id)),
-        );
-      }
+      await syncTripChildRows(tx, segmentsTable, trip.id, trip.days.flatMap((day) =>
+        day.segments.map((seg) => segmentToRow(seg, day.date, trip.id)),
+      ));
+      await syncTripChildRows(
+        tx,
+        todosTable,
+        trip.id,
+        trip.todos.map((t) => ({ ...todoToRow(t, trip.id), updatedAt: now })),
+        ["updatedAt"],
+      );
+      await syncTripChildRows(
+        tx,
+        placesTable,
+        trip.id,
+        (trip.places ?? []).map((p) => placeToRow(p, trip.id, this.userId)),
+        ["updatedAt"],
+      );
+      await syncTripChildRows(
+        tx,
+        historyTable,
+        trip.id,
+        trip.history.map((h) => historyToRow(h, trip.id)),
+      );
     });
   }
 
@@ -339,45 +334,72 @@ export class SupabaseStorage implements StorageProvider {
   }
 
   async saveProcessedEmails(emails: ProcessedEmail[]): Promise<void> {
-    // Replace-all matches the existing StorageProvider contract.
+    // Replace-all semantics (rows missing from `emails` are removed),
+    // written as a per-row diff: every scan / apply / dismiss used to
+    // delete and re-insert the user's entire processed-email history,
+    // jsonb payloads included. Now only new, changed, or removed rows
+    // are written.
     // `raw` (jsonb) + `parse_error` (text) carry the email snapshot +
     // failure reason for parse failures — populated by the scan routes
     // and surfaced via the `/emails/failures` debug endpoint.
+    const desired = emails.map((e) => ({
+      // gmailMessageId is unique per (user, provider, account) for
+      // gmail today; the unique constraint enforces it. We use it
+      // directly as the row id so reparse / lookup-by-message
+      // stays straightforward.
+      id: e.gmailMessageId,
+      userId: this.userId,
+      // `provider` defaults to "google" at the column level, but
+      // we explicitly pass it so Microsoft scans get the right
+      // tag. `accountEmail` defaults to "" so legacy callers
+      // that don't carry it through still satisfy the NOT NULL
+      // column constraint.
+      provider: e.provider ?? "google",
+      accountEmail: e.accountEmail ?? "",
+      messageId: e.gmailMessageId,
+      threadId: e.gmailThreadId ?? null,
+      subject: e.subject ?? null,
+      fromAddress: e.fromAddress ?? null,
+      receivedAt: e.receivedAt ? new Date(e.receivedAt) : null,
+      parsedType: e.parsedType ?? null,
+      segmentId: e.segmentId ?? null,
+      tripId: e.tripId ?? null,
+      parseStatus: e.parseStatus,
+      parseError: e.parseError ?? null,
+      parsedResult: (e.rawParseResult ?? null) as unknown,
+      raw: (e.rawEmail ?? null) as unknown,
+      createdAt: new Date(e.createdAt),
+    }));
+
     await this.db.transaction(async (tx) => {
-      await tx
-        .delete(processedEmailsTable)
+      const existing = await tx
+        .select()
+        .from(processedEmailsTable)
         .where(eq(processedEmailsTable.userId, this.userId));
-      if (emails.length === 0) return;
-      await tx.insert(processedEmailsTable).values(
-        emails.map((e) => ({
-          // gmailMessageId is unique per (user, provider, account) for
-          // gmail today; the unique constraint enforces it. We use it
-          // directly as the row id so reparse / lookup-by-message
-          // stays straightforward.
-          id: e.gmailMessageId,
-          userId: this.userId,
-          // `provider` defaults to "google" at the column level, but
-          // we explicitly pass it so Microsoft scans get the right
-          // tag. `accountEmail` defaults to "" so legacy callers
-          // that don't carry it through still satisfy the NOT NULL
-          // column constraint.
-          provider: e.provider ?? "google",
-          accountEmail: e.accountEmail ?? "",
-          messageId: e.gmailMessageId,
-          threadId: e.gmailThreadId ?? null,
-          subject: e.subject ?? null,
-          fromAddress: e.fromAddress ?? null,
-          receivedAt: e.receivedAt ? new Date(e.receivedAt) : null,
-          parsedType: e.parsedType ?? null,
-          segmentId: e.segmentId ?? null,
-          tripId: e.tripId ?? null,
-          parseStatus: e.parseStatus,
-          parseError: e.parseError ?? null,
-          parsedResult: (e.rawParseResult ?? null) as unknown,
-          raw: (e.rawEmail ?? null) as unknown,
-          createdAt: new Date(e.createdAt),
-        })),
-      );
+      const { upserts, deleteIds } = diffRows(existing, desired);
+
+      if (deleteIds.length > 0) {
+        await tx
+          .delete(processedEmailsTable)
+          .where(
+            and(
+              eq(processedEmailsTable.userId, this.userId),
+              inArray(processedEmailsTable.id, deleteIds),
+            ),
+          );
+      }
+      if (upserts.length > 0) {
+        await tx
+          .insert(processedEmailsTable)
+          .values(upserts)
+          .onConflictDoUpdate({
+            target: processedEmailsTable.id,
+            set: excludedSet(
+              processedEmailsTable,
+              Object.keys(upserts[0]).filter((k) => k !== "id"),
+            ),
+          });
+      }
     });
   }
 
@@ -1034,6 +1056,54 @@ function shareRuleFromRow(row: ShareRuleRow): TripShareRule {
 }
 
 // ---- helpers ----
+
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type TripChildTable =
+  | typeof segmentsTable
+  | typeof todosTable
+  | typeof placesTable
+  | typeof historyTable;
+
+/**
+ * Brings one child table's rows for `tripId` in line with `desired`:
+ * deletes rows that are gone, upserts rows that are new or changed,
+ * and leaves untouched rows alone (no write, no WAL, no dead tuple).
+ */
+async function syncTripChildRows(
+  tx: Tx,
+  table: TripChildTable,
+  tripId: string,
+  desired: Array<{ id: string } & Record<string, unknown>>,
+  ignoreKeys: string[] = [],
+): Promise<void> {
+  const existing = (await tx
+    .select()
+    .from(table)
+    .where(eq(table.tripId, tripId))) as Array<
+    { id: string } & Record<string, unknown>
+  >;
+  const { upserts, deleteIds } = diffRows(existing, desired, ignoreKeys);
+
+  if (deleteIds.length > 0) {
+    await tx
+      .delete(table)
+      .where(and(eq(table.tripId, tripId), inArray(table.id, deleteIds)));
+  }
+  if (upserts.length > 0) {
+    await tx
+      .insert(table)
+      // The row builders produce valid inserts for their own table;
+      // the union type is too wide for drizzle to check that here.
+      .values(upserts as never)
+      .onConflictDoUpdate({
+        target: table.id,
+        set: excludedSet(
+          table,
+          Object.keys(upserts[0]).filter((k) => k !== "id"),
+        ),
+      });
+  }
+}
 
 function groupBy<T, K extends string | number>(
   items: T[],
