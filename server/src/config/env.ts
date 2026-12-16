@@ -76,25 +76,12 @@ export const config = {
     dsn: process.env.SENTRY_DSN || "",
   },
   /**
-   * Upstash Redis REST credentials — when both are set, TokenStore and
-   * ShareRegistry persist entries via Redis so they survive process
-   * restarts. Either var unset (or empty) is treated as "Redis disabled"
-   * so dev / tests transparently fall back to the in-memory paths.
-   *
-   * Source: Upstash Console → Databases → REST API. These are
-   * per-database credentials, not the account / management API key.
-   */
-  redis: {
-    url: process.env.UPSTASH_REDIS_REST_URL || "",
-    token: process.env.UPSTASH_REDIS_REST_TOKEN || "",
-  },
-  /**
    * 32-byte encryption key (hex-encoded, 64 chars) for at-rest
-   * encryption of refresh tokens written to Redis. When unset, refresh
+   * encryption of refresh tokens written to Postgres. When unset, refresh
    * tokens persist as plaintext (legacy behaviour — fine for dev /
    * tests, not recommended for production). Generate one with
    * `openssl rand -hex 32`. See `services/token-crypto.ts` for the
-   * format and `docs/redis-persistence.md` for the rotation story.
+   * format and `docs/token-encryption.md` for the rotation story.
    */
   tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY || "",
   /**

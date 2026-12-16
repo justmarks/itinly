@@ -10,7 +10,7 @@
  * the CASA-restricted path. The access token passed here is the
  * Gmail-specific token, sourced today by the `requireGmailAuth`
  * middleware reading the encrypted refresh_token from
- * `TokenStore` (Redis) and refreshing it against the Gmail client.
+ * `TokenStore` (Postgres `legacy_google_tokens`) and refreshing it against the Gmail client.
  * Phase 4a-2 will migrate that lookup to the `connections` table.
  */
 

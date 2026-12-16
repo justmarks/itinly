@@ -31,6 +31,9 @@ const EXPECTED_TABLES = [
   "push_subscriptions",
   // Phase 3:
   "connections",
+  // Upstash removal (0010):
+  "share_snapshots",
+  "legacy_google_tokens",
 ];
 
 async function resetSchema(client: Client): Promise<void> {

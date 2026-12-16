@@ -30,7 +30,6 @@ import {
   type SupabaseAdmin,
 } from "./services/supabase-admin";
 import { createConnectorResolvers } from "./connectors/resolve";
-import { createRedisStore, type RedisStore } from "./services/redis-store";
 import { loadEncryptionKey } from "./services/token-crypto";
 import { reportError } from "./services/monitoring";
 import { buildCorsOriginCheck, CorsOriginError } from "./middleware/cors-origin";
@@ -57,18 +56,6 @@ export interface AppOptions {
    */
   dbClient?: DbClient;
   /**
-   * Test override: skip Redis even if env vars are set. Lets tests run
-   * deterministically without a live Redis instance.
-   */
-  disableRedis?: boolean;
-  /**
-   * Test override: inject a fake RedisStore (e.g. for asserting that
-   * write-through paths called the expected hash methods). Takes
-   * precedence over both `disableRedis` and the env-driven Upstash
-   * client constructed by `createRedisStore()`.
-   */
-  redisStore?: RedisStore | null;
-  /**
    * Test override: provide a custom owner-storage resolver for the
    * contributor flow. In production this resolves to a per-owner
    * `SupabaseStorage`; tests inject a userId → InMemoryStorage map to
@@ -92,8 +79,8 @@ export interface AppOptions {
 }
 
 /**
- * Async because TokenStore + ShareRegistry hydrate from Redis on boot
- * when persistence is configured. Hydration is fire-and-forget-safe
+ * Async because TokenStore, ShareRegistry and PushSubscriptionStore
+ * hydrate from Postgres on boot when a database is configured. Hydration is fire-and-forget-safe
  * (failures fall back to in-memory), but awaiting here lets the entry
  * point start the listener with a warm cache so the very first
  * post-restart request doesn't miss.
@@ -112,8 +99,6 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     mode,
     storage,
     dbClient,
-    disableRedis,
-    redisStore: redisStoreOverride,
     resolveOwnerStorage: resolveOwnerStorageOverride,
     notificationSender: notificationSenderOverride,
     supabaseAdmin: supabaseAdminOverride,
@@ -217,37 +202,28 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     });
   });
 
-  // Shared services. When UPSTASH_REDIS_REST_URL/_TOKEN are set the
-  // stores write through to Redis and survive process restarts; without
-  // those env vars they're plain in-memory (legacy behaviour).
-  // Tests can pass `redisStore` directly to inject a fake; otherwise
-  // `disableRedis` skips persistence entirely, and the default path
-  // builds a real Upstash client from env.
-  const redisStore =
-    redisStoreOverride !== undefined
-      ? redisStoreOverride
-      : disableRedis
-        ? null
-        : createRedisStore();
+  // Shared services. With a dbClient (production) these write through
+  // to Postgres and survive process restarts; without one (dev / tests)
+  // they're plain in-memory.
   // Encrypt refresh tokens at rest when TOKEN_ENCRYPTION_KEY is set.
   // Unset key = plaintext storage (legacy behaviour, fine for dev/test).
   const encryptionKey = loadEncryptionKey();
-  const tokenStore = new TokenStore(redisStore, encryptionKey);
+  const tokenStore = new TokenStore(dbClient ?? null, encryptionKey);
   // Phase 2: ShareRegistry now persists to Postgres via dbClient when
   // available. Without Postgres it's in-memory only — fine for dev /
   // tests, but production needs `DATABASE_URL` set to keep share
   // tokens across restarts.
   const shareRegistry = new ShareRegistry(dbClient ?? null);
-  const shareSnapshotStore = new ShareSnapshotStore(redisStore);
+  const shareSnapshotStore = new ShareSnapshotStore(dbClient ?? null);
   // Phase 2: PushSubscriptionStore now persists to Postgres via
-  // dbClient when available. Same Redis-fallback caveat as
-  // ShareRegistry — production needs DATABASE_URL set.
+  // dbClient when available. Same caveat as ShareRegistry —
+  // production needs DATABASE_URL set.
   const pushStore = new PushSubscriptionStore(dbClient ?? null);
   const notificationSender =
     notificationSenderOverride ?? new NotificationSender(pushStore);
   const shareActivityTracker = new ShareActivityTracker();
 
-  // Hydrate caches from Redis. No-op without persistence configured.
+  // Hydrate caches from Postgres. No-op without a database configured.
   await Promise.all([
     tokenStore.hydrate(),
     shareRegistry.hydrate(),
@@ -340,7 +316,7 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
 
   // Auth routes (no auth required)
   // Pass shareRegistry so a successful login pre-warms registry entries
-  // for the user's trips — recovers from server restarts without Redis.
+  // for the user's trips — recovers from server restarts.
   app.use(
     "/api/v1/auth",
     createAuthRoutes({ tokenStore, shareRegistry, connectionsStore }),
@@ -415,6 +391,7 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     resolveStorage,
     shareRegistry,
     resolveOwnerStorage,
+    shareSnapshotStore,
   }));
 
   // Auto-share rule routes — owner-scoped, requires auth in drive /

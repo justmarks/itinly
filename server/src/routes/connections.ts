@@ -145,7 +145,7 @@ export function createConnectionsRoutes(
       return;
     }
     // Only Supabase-authed users have connections rows — legacy users
-    // keep their tokens in TokenStore (Redis) until phase 5. Refusing
+    // keep their tokens in TokenStore (legacy_google_tokens) until phase 5. Refusing
     // here avoids cross-pollination during the coexistence window.
     if (req.authSource !== "supabase") {
       res.status(400).json({

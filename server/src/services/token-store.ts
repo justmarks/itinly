@@ -5,21 +5,26 @@
  * shared route to mint access tokens for trip owners on behalf of
  * recipients.
  *
+ * Only legacy (pre-Supabase) Google sessions use this store; users who
+ * sign in through Supabase Auth keep their tokens in `connections`.
+ *
  * Two-layer design:
  *   1. In-memory `Map<userId, TokenEntry>` — primary read path; sync.
  *      Holds plaintext refresh tokens.
- *   2. Optional Redis hash (`tokens` field per user) — write-through
+ *   2. Optional Postgres `legacy_google_tokens` table — write-through
  *      persistence. When present, `hydrate()` rebuilds the in-memory
- *      cache from Redis on startup. When absent, the store behaves as
- *      pure in-memory (existing dev / test behaviour).
+ *      cache with one full-table read on startup; after that, the only
+ *      database traffic is an upsert on a legacy sign-in. When absent,
+ *      the store behaves as pure in-memory (dev / test behaviour).
+ *      (This was an Upstash Redis hash until Dec 2026.)
  *
- * Writes to Redis are best-effort (logged on failure). The in-memory
- * map is the authoritative source for the running process; Redis is
+ * Writes to Postgres are best-effort (logged on failure). The in-memory
+ * map is the authoritative source for the running process; Postgres is
  * the durable shadow that lets a fresh process bootstrap.
  *
  * Encryption at rest: when an encryption key is supplied, the
  * `refreshToken` field of each entry is AES-256-GCM-encrypted before
- * being written to Redis. Other fields (userId, email, updatedAt) stay
+ * being written to Postgres. Other fields (userId, email, updatedAt) stay
  * plaintext for debuggability. On hydrate, the reader detects the
  * `v1:` prefix and decrypts; entries that pre-date encryption (no
  * prefix) are loaded as-is and re-encrypted on the user's next login.
@@ -29,7 +34,9 @@
 
 import { google } from "googleapis";
 import { config } from "../config/env";
-import type { RedisStore } from "./redis-store";
+import { eq } from "drizzle-orm";
+import type { Db, DbClient } from "../db/client";
+import { legacyGoogleTokens } from "../db/schema";
 import { decryptToken, encryptToken, isEncrypted } from "./token-crypto";
 
 export interface TokenEntry {
@@ -63,24 +70,22 @@ export interface TokenEntry {
   gmailUpdatedAt?: string;
 }
 
-const REDIS_HASH = "tokens";
-
 export class TokenStore {
   private tokens: Map<string, TokenEntry> = new Map();
-  private redis: RedisStore | null;
+  private db: Db | null;
   private encryptionKey: Buffer | null;
 
-  constructor(redis: RedisStore | null = null, encryptionKey: Buffer | null = null) {
-    this.redis = redis;
+  constructor(dbClient: DbClient | null = null, encryptionKey: Buffer | null = null) {
+    this.db = dbClient?.db ?? null;
     this.encryptionKey = encryptionKey;
   }
 
   /**
    * Build the at-rest representation of an entry: same shape as the
    * in-memory entry, but with refresh tokens encrypted when a key is
-   * configured. Returned object is safe to pass directly to Redis.
+   * configured. Returned object is safe to persist.
    */
-  private toRedisEntry(entry: TokenEntry): TokenEntry {
+  private toStoredEntry(entry: TokenEntry): TokenEntry {
     if (!this.encryptionKey) return entry;
     return {
       ...entry,
@@ -98,28 +103,37 @@ export class TokenStore {
 
   /**
    * Pull every persisted entry into the in-memory cache. No-op when
-   * Redis isn't configured. Call once at server startup.
+   * Postgres isn't configured. Call once at server startup.
    */
   async hydrate(): Promise<void> {
-    if (!this.redis) return;
+    if (!this.db) return;
     try {
-      const all = await this.redis.hgetall<TokenEntry>(REDIS_HASH);
+      const rows = await this.db.select().from(legacyGoogleTokens);
       let skipped = 0;
-      for (const [userId, entry] of Object.entries(all)) {
-        const decrypted = this.decryptEntry(entry);
+      for (const row of rows) {
+        const stored: TokenEntry = {
+          userId: row.userId,
+          refreshToken: row.refreshToken,
+          email: row.email,
+          updatedAt: row.updatedAt.toISOString(),
+          scopes: row.scopes ?? [],
+          ...(row.gmailRefreshToken
+            ? {
+                gmailRefreshToken: row.gmailRefreshToken,
+                gmailScopes: row.gmailScopes ?? [],
+                gmailUpdatedAt: row.gmailUpdatedAt?.toISOString(),
+              }
+            : {}),
+        };
+        const decrypted = this.decryptEntry(stored);
         if (!decrypted) {
           skipped += 1;
           continue;
         }
-        // Pre-scope-tracking entries don't have a `scopes` field. Coerce
-        // to [] so callers can rely on the field always being an array.
-        if (!Array.isArray(decrypted.scopes)) {
-          decrypted.scopes = [];
-        }
-        this.tokens.set(userId, decrypted);
+        this.tokens.set(decrypted.userId, decrypted);
       }
       console.log(
-        `[token-store] hydrated ${this.tokens.size} entr${this.tokens.size === 1 ? "y" : "ies"} from Redis${skipped ? ` (skipped ${skipped} undecryptable)` : ""}`,
+        `[token-store] hydrated ${this.tokens.size} entr${this.tokens.size === 1 ? "y" : "ies"} from Postgres${skipped ? ` (skipped ${skipped} undecryptable)` : ""}`,
       );
     } catch (err) {
       console.warn(
@@ -130,7 +144,7 @@ export class TokenStore {
   }
 
   /**
-   * Convert a Redis-shaped entry into the in-memory form. Returns null
+   * Convert a stored (possibly encrypted) entry into the in-memory form. Returns null
    * when the refresh token is encrypted but no key is configured, or
    * when decryption fails (wrong key, corrupted ciphertext, rotated
    * key). Callers should treat null as "skip this entry"; the user will
@@ -247,19 +261,35 @@ export class TokenStore {
 
   /**
    * Internal: write `entry` to the in-memory map and fire-and-forget
-   * persist to Redis. Centralised here so `set` / `setGmail` /
+   * upsert to Postgres. Centralised here so `set` / `setGmail` /
    * `clearGmail` stay short and consistent. We log but don't block the
-   * caller on Redis latency — the in-memory map is the authoritative
-   * copy for the running process. The Redis copy holds the encrypted
+   * caller on database latency — the in-memory map is the authoritative
+   * copy for the running process. The stored copy holds the encrypted
    * form when a key is configured; in-memory stays plaintext.
    */
   private persist(entry: TokenEntry): void {
     this.tokens.set(entry.userId, entry);
-    this.redis
-      ?.hset(REDIS_HASH, entry.userId, this.toRedisEntry(entry))
+    if (!this.db) return;
+    const stored = this.toStoredEntry(entry);
+    const values = {
+      email: stored.email,
+      refreshToken: stored.refreshToken,
+      scopes: stored.scopes,
+      gmailRefreshToken: stored.gmailRefreshToken ?? null,
+      gmailScopes: stored.gmailRefreshToken ? (stored.gmailScopes ?? []) : null,
+      gmailUpdatedAt:
+        stored.gmailRefreshToken && stored.gmailUpdatedAt
+          ? new Date(stored.gmailUpdatedAt)
+          : null,
+      updatedAt: new Date(stored.updatedAt),
+    };
+    this.db
+      .insert(legacyGoogleTokens)
+      .values({ userId: stored.userId, ...values })
+      .onConflictDoUpdate({ target: legacyGoogleTokens.userId, set: values })
       .catch((err) =>
         console.warn(
-          `[token-store] redis hset failed for ${entry.userId}:`,
+          `[token-store] db upsert failed for ${entry.userId}:`,
           err instanceof Error ? err.message : err,
         ),
       );
@@ -343,17 +373,19 @@ export class TokenStore {
   /** Remove a user's token. */
   remove(userId: string): void {
     this.tokens.delete(userId);
-    this.redis
-      ?.hdel(REDIS_HASH, userId)
+    if (!this.db) return;
+    this.db
+      .delete(legacyGoogleTokens)
+      .where(eq(legacyGoogleTokens.userId, userId))
       .catch((err) =>
         console.warn(
-          `[token-store] redis hdel failed for ${userId}:`,
+          `[token-store] db delete failed for ${userId}:`,
           err instanceof Error ? err.message : err,
         ),
       );
   }
 
-  /** Clear all tokens (for testing). Does NOT touch Redis. */
+  /** Clear all tokens (for testing). Does NOT touch Postgres. */
   clear(): void {
     this.tokens.clear();
   }

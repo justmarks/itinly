@@ -391,9 +391,12 @@ The one-way door.
 - Delete: `drive-storage.ts`, `drive-error.ts`,
   `share-snapshot-store.ts`, `share-fanout.ts`,
   `registry-rebuild.ts`, related tests.
-- If `TokenStore` is the only remaining Upstash consumer **and**
+- ~~If `TokenStore` is the only remaining Upstash consumer **and**
   latency is acceptable, move it to Postgres too and drop Upstash
-  entirely. Otherwise keep Upstash for that one purpose.
+  entirely.~~ Done Dec 2026 (migration `0010`): `TokenStore` →
+  `legacy_google_tokens`, share previews → `share_snapshots`, and the
+  web app reads previews through `GET /shared/:token/preview`. Upstash
+  is no longer used; `share-snapshot-store.ts` stays (now Postgres).
 - Update privacy policy. Add hard-delete account endpoint that wipes
   all rows + revokes all stored provider tokens at Google + Microsoft.
 

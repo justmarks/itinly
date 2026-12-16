@@ -1,12 +1,11 @@
 /**
  * AES-256-GCM encryption for refresh tokens at rest.
  *
- * Refresh tokens persisted to Redis grant long-lived access to a user's
- * Google Drive / Gmail / Calendar. Anyone with read access to the Redis
- * instance (a leaked Upstash token, a compromised host, a careless
+ * Refresh tokens persisted to Postgres grant long-lived access to a
+ * user's Gmail / Calendar / Outlook. Anyone with read access to the
+ * database (a leaked credential, a compromised host, a careless
  * backup) can use them as-is. Encrypting them with a server-held key
- * means the Redis dump alone isn't enough — an attacker needs the key
- * too.
+ * means the dump alone isn't enough — an attacker needs the key too.
  *
  * Format on disk: `v1:<nonce-hex>:<ciphertext-hex>:<tag-hex>`
  *   - Versioned prefix (`v1:`) so we can migrate to a stronger scheme

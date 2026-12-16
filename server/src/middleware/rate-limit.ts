@@ -165,3 +165,25 @@ export function createShareLinkRateLimiter(overrides?: Partial<Options>) {
     ...overrides,
   });
 }
+
+/**
+ * Rate limiter for `GET /shared/:token/preview`. Every call comes from
+ * the web app's server (on behalf of link-preview crawlers and first
+ * page loads), so many viewers share a handful of egress IPs. The budget
+ * is wider than the share-link limiter's for that reason, while still
+ * capping token guessing against the preview endpoint.
+ */
+export function createSharePreviewRateLimiter(overrides?: Partial<Options>) {
+  return rateLimit({
+    windowMs: 60 * 1000, // 1 minute
+    limit: 300,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    skip: skipInTests,
+    keyGenerator: ipOnlyKey,
+    message: {
+      error: "Too many preview requests. Please slow down.",
+    },
+    ...overrides,
+  });
+}

@@ -8,7 +8,7 @@ let app: express.Express;
 
 beforeEach(async () => {
   storage = new InMemoryStorage();
-  app = await createApp({ mode: "memory", storage, disableRedis: true });
+  app = await createApp({ mode: "memory", storage });
 });
 
 async function createTrip(overrides: Record<string, string> = {}) {

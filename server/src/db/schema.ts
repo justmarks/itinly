@@ -552,3 +552,46 @@ export const tripUserCalendarSyncs = pgTable(
     index("trip_user_calendar_syncs_user_idx").on(t.userId),
   ],
 );
+
+// Durable home for the public share-page unfurl preview (Open Graph
+// title + date range). Previously an Upstash Redis hash read directly
+// by the web app; now the web app asks the API
+// (`GET /shared/:token/preview`), which reads this table by primary
+// key. One row per share token, written at share creation and deleted
+// on revoke / trip delete. No FK to `trip_shares`: both writes are
+// fire-and-forget on separate pool connections, so the snapshot insert
+// can land before the share row does. `owner_user_id` exists only for
+// the RLS policy; nothing queries by it, so it isn't indexed.
+export const shareSnapshots = pgTable("share_snapshots", {
+  shareToken: text("share_token").primaryKey(),
+  ownerUserId: text("owner_user_id").notNull(),
+  title: text("title").notNull(),
+  startDate: date("start_date").notNull(),
+  endDate: date("end_date").notNull(),
+  dayCount: integer("day_count").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+// Durable home for the legacy (pre-Supabase) Google sign-in refresh
+// tokens held by `TokenStore`. Previously an Upstash Redis hash. One row
+// per legacy Google user id. Refresh tokens are AES-256-GCM encrypted
+// when TOKEN_ENCRYPTION_KEY is set (same `v1:` format as before).
+// Supabase-authed users keep their tokens in `connections` instead, so
+// this table only shrinks over time and goes away with phase 6.
+// The server reads the whole table once at boot (hydrate) and serves
+// every lookup from memory, so the only steady-state IO is the
+// occasional upsert on a legacy sign-in.
+export const legacyGoogleTokens = pgTable("legacy_google_tokens", {
+  userId: text("user_id").primaryKey(),
+  email: text("email").notNull(),
+  refreshToken: text("refresh_token").notNull(),
+  scopes: text("scopes").array().notNull().default(sql`'{}'::text[]`),
+  gmailRefreshToken: text("gmail_refresh_token"),
+  gmailScopes: text("gmail_scopes").array(),
+  gmailUpdatedAt: timestamp("gmail_updated_at", { withTimezone: true }),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});

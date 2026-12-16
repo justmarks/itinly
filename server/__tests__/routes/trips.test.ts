@@ -8,9 +8,7 @@ let app: express.Express;
 
 beforeEach(async () => {
   storage = new InMemoryStorage();
-  // disableRedis ensures tests never reach for live Upstash credentials
-  // even when those env vars happen to be set in the developer's shell.
-  app = await createApp({ mode: "memory", storage, disableRedis: true });
+  app = await createApp({ mode: "memory", storage });
 });
 
 describe("GET /health", () => {
@@ -1295,7 +1293,6 @@ describe("Share routes — push notifications", () => {
     pushApp = await createApp({
       mode: "memory",
       storage: pushStorage,
-      disableRedis: true,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       notificationSender: fakeSender as any,
     });
@@ -1418,25 +1415,12 @@ describe("Share routes — push notifications", () => {
 
 describe("Share routes — snapshot persistence", () => {
   let snapshotApp: express.Express;
-  let snapshotStorage: InMemoryStorage;
-  let mockRedis: {
-    hgetall: jest.Mock;
-    hset: jest.Mock;
-    hdel: jest.Mock;
-  };
   let snapshotTripId: string;
 
   beforeEach(async () => {
-    mockRedis = {
-      hgetall: jest.fn().mockResolvedValue({}),
-      hset: jest.fn().mockResolvedValue(undefined),
-      hdel: jest.fn().mockResolvedValue(undefined),
-    };
-    snapshotStorage = new InMemoryStorage();
     snapshotApp = await createApp({
       mode: "memory",
-      storage: snapshotStorage,
-      redisStore: mockRedis,
+      storage: new InMemoryStorage(),
     });
 
     const res = await request(snapshotApp)
@@ -1447,55 +1431,44 @@ describe("Share routes — snapshot persistence", () => {
         endDate: "2025-06-10",
       });
     snapshotTripId = res.body.id;
-    // beforeEach trip-create writes don't matter for these assertions;
-    // clear the mock so each test only sees its own redis traffic.
-    mockRedis.hset.mockClear();
-    mockRedis.hdel.mockClear();
   });
 
-  // Fire-and-forget writes need a microtask flush before assertions.
-  const flushAsync = () => new Promise((resolve) => setImmediate(resolve));
+  const preview = (token: string) =>
+    request(snapshotApp).get(`/api/v1/shared/${token}/preview`);
 
-  it("writes a share snapshot to Redis when a share is created", async () => {
+  it("serves the share's preview once a share is created", async () => {
     const shareRes = await request(snapshotApp)
       .post(`/api/v1/trips/${snapshotTripId}/share`)
       .send({ permission: "view", showCosts: false, showTodos: false });
 
-    await flushAsync();
-
-    expect(mockRedis.hset).toHaveBeenCalledWith(
-      "share-snapshots",
-      shareRes.body.shareToken,
-      {
-        title: "Iceland Ring Road",
-        startDate: "2025-06-01",
-        endDate: "2025-06-10",
-        dayCount: 10,
-      },
-    );
+    const res = await preview(shareRes.body.shareToken);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      title: "Iceland Ring Road",
+      startDate: "2025-06-01",
+      endDate: "2025-06-10",
+      dayCount: 10,
+    });
   });
 
-  it("removes the snapshot from Redis when the share is deleted", async () => {
+  it("returns 404 for an unknown token", async () => {
+    const res = await preview("not-a-real-token");
+    expect(res.status).toBe(404);
+  });
+
+  it("drops the preview when the share is deleted", async () => {
     const shareRes = await request(snapshotApp)
       .post(`/api/v1/trips/${snapshotTripId}/share`)
       .send({ permission: "view", showCosts: false, showTodos: false });
-
-    await flushAsync();
-    mockRedis.hdel.mockClear();
 
     await request(snapshotApp).delete(
       `/api/v1/trips/${snapshotTripId}/shares/${shareRes.body.id}`,
     );
 
-    await flushAsync();
-
-    expect(mockRedis.hdel).toHaveBeenCalledWith(
-      "share-snapshots",
-      shareRes.body.shareToken,
-    );
+    expect((await preview(shareRes.body.shareToken)).status).toBe(404);
   });
 
-  it("removes every share snapshot when the parent trip is deleted", async () => {
+  it("drops every share preview when the parent trip is deleted", async () => {
     const s1 = await request(snapshotApp)
       .post(`/api/v1/trips/${snapshotTripId}/share`)
       .send({ permission: "view", showCosts: false, showTodos: false });
@@ -1503,20 +1476,10 @@ describe("Share routes — snapshot persistence", () => {
       .post(`/api/v1/trips/${snapshotTripId}/share`)
       .send({ permission: "edit", showCosts: true, showTodos: true });
 
-    await flushAsync();
-    mockRedis.hdel.mockClear();
-
     await request(snapshotApp).delete(`/api/v1/trips/${snapshotTripId}`);
-    await flushAsync();
 
-    expect(mockRedis.hdel).toHaveBeenCalledWith(
-      "share-snapshots",
-      s1.body.shareToken,
-    );
-    expect(mockRedis.hdel).toHaveBeenCalledWith(
-      "share-snapshots",
-      s2.body.shareToken,
-    );
+    expect((await preview(s1.body.shareToken)).status).toBe(404);
+    expect((await preview(s2.body.shareToken)).status).toBe(404);
   });
 });
 

@@ -24,7 +24,7 @@ let tripId: string;
 
 beforeEach(async () => {
   storage = new InMemoryStorage();
-  app = await createApp({ mode: "memory", storage, disableRedis: true });
+  app = await createApp({ mode: "memory", storage });
 
   // Create a trip with one segment
   const tripRes = await request(app)

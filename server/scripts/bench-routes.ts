@@ -362,7 +362,7 @@ async function main() {
     storage = new InMemoryStorage();
   }
 
-  const app = await createApp({ mode: "memory", storage, disableRedis: true });
+  const app = await createApp({ mode: "memory", storage });
 
   const backendLabel = POSTGRES ? "SupabaseStorage" : "InMemoryStorage";
   const baselineLabel = BASELINES_PATH.endsWith(".local.json")

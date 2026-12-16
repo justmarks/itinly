@@ -71,6 +71,13 @@
       "when": 1779642619000,
       "tag": "0009_trip_cover_location",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1779729019000,
+      "tag": "0010_share_snapshots_legacy_tokens",
+      "breakpoints": true
     }
   ]
 }

@@ -21,7 +21,6 @@
     "@anthropic-ai/sdk": "^0.93.0",
     "@sentry/node": "^10.51.0",
     "@itinly/shared": "workspace:*",
-    "@upstash/redis": "^1.37.0",
     "cors": "^2.8.5",
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.2",

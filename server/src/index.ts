@@ -26,10 +26,10 @@ initMonitoring();
 
 const isProduction = config.nodeEnv === "production";
 
-// `createApp` is async — TokenStore + ShareRegistry hydrate from
-// Redis (when persistence is configured) before the server starts
-// accepting requests. Synchronous boot is preserved when there's no
-// Redis (hydrate becomes a no-op).
+// `createApp` is async — TokenStore, ShareRegistry and
+// PushSubscriptionStore hydrate from Postgres (when a database is
+// configured) before the server starts accepting requests. Without a
+// database, hydrate is a no-op.
 async function bootstrap(): Promise<void> {
   // Resolve the active backend. Explicit STORAGE_BACKEND wins;
   // unset falls back to `postgres` in production and `memory` in dev.
@@ -87,11 +87,6 @@ async function bootstrap(): Promise<void> {
       if (railwayBranch) parts.push(`branch=${railwayBranch}`);
       if (railwayCommit) parts.push(`commit=${railwayCommit.slice(0, 7)}`);
       console.log(`Railway: ${parts.join(" ")}`);
-    }
-    if (config.redis.url && config.redis.token) {
-      console.log("Persistence: Upstash Redis (token store + share registry)");
-    } else {
-      console.log("Persistence: in-memory only (no Redis configured)");
     }
     // Surface VAPID config at boot so misconfiguration is obvious
     // without anyone hitting /push/config. Partial config (only one
