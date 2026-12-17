@@ -31,6 +31,109 @@ export default function ReleaseNotesPage(): React.JSX.Element {
           <section className="space-y-6">
             <header className="space-y-1">
               <h2 className="text-2xl font-semibold tracking-tight">
+                v1.8.0 — Lighter saves, durable share previews, one sign-in path
+              </h2>
+              <p className="text-sm text-muted-foreground">December 17, 2026</p>
+            </header>
+
+            <p>
+              A behind-the-scenes release that makes itinly lighter on its
+              database and simpler to run. <strong>Saving a trip now writes
+              only what changed</strong>, so ticking a to-do or editing one
+              segment no longer rewrites the whole trip.{" "}
+              <strong>Share-link previews live in itinly&apos;s own
+              database</strong> instead of a separate Redis service, so they
+              survive server restarts. And the <strong>old Google-only sign-in
+              is gone</strong>: every account now signs in through the same
+              Google or Microsoft flow.
+            </p>
+
+            <Subsection title="Faster, lighter saves">
+              <ul className="list-disc space-y-2 pl-6">
+                <li>
+                  <strong>Only changed rows are written.</strong> Editing a
+                  trip used to delete and re-insert every segment, to-do, place
+                  and up to 500 history rows on each save. itinly now compares
+                  against what&apos;s stored and writes only the rows that
+                  changed, were added or were removed. Ticking a to-do writes
+                  one row instead of hundreds. (<PrLink number={450} />)
+                </li>
+                <li>
+                  <strong>Email scans stop rewriting their history.</strong>{" "}
+                  Every scan, apply, dismiss and scheduled run used to rewrite
+                  the full list of processed emails. Those saves now use the
+                  same change-only approach. (<PrLink number={450} />)
+                </li>
+                <li>
+                  <strong>Created dates stick.</strong> Segment and to-do
+                  creation times are no longer reset on every edit. (<PrLink number={450} />)
+                </li>
+              </ul>
+            </Subsection>
+
+            <Subsection title="Share-link previews">
+              <ul className="list-disc space-y-2 pl-6">
+                <li>
+                  <strong>Previews survive restarts.</strong> The title and
+                  dates shown when you paste a share link into a chat app are
+                  now stored in Postgres and served by itinly&apos;s API,
+                  instead of an in-memory fallback that reset whenever the
+                  server restarted. Links shared before this release show the
+                  generic card until they&apos;re re-shared. (<PrLink number={451} />)
+                </li>
+                <li>
+                  <strong>Upstash is no longer used.</strong> The privacy
+                  policy and terms list one less data provider (effective
+                  December 16, 2026). (<PrLink number={451} />)
+                </li>
+              </ul>
+            </Subsection>
+
+            <Subsection title="Sign-in">
+              <ul className="list-disc space-y-2 pl-6">
+                <li>
+                  <strong>One sign-in path.</strong> The legacy custom Google
+                  sign-in has been removed; Google and Microsoft sign-in both go
+                  through Supabase Auth. If you were still signed in the old
+                  way, you&apos;ll be signed out once and asked to sign in
+                  again. Connecting Gmail for email scans works as before. (<PrLink number={452} />)
+                </li>
+              </ul>
+            </Subsection>
+
+            <Subsection title="Under the hood">
+              <ul className="list-disc space-y-2 pl-6">
+                <li>
+                  <strong>Migration <code>0010_share_snapshots</code></strong>{" "}
+                  adds the <code>share_snapshots</code> table with owner-only
+                  row-level security. New public endpoint{" "}
+                  <code>GET /api/v1/shared/:token/preview</code> serves
+                  previews, rate-limited per IP.
+                </li>
+                <li>
+                  <strong>Removed endpoints:</strong>{" "}
+                  <code>POST /auth/google</code>, <code>POST /auth/refresh</code>,{" "}
+                  <code>GET /auth/scopes</code>, and <code>GET</code> /{" "}
+                  <code>DELETE /auth/google/gmail</code>. The server now refuses
+                  to start in Postgres mode without <code>SUPABASE_URL</code>.
+                </li>
+                <li>
+                  <strong>Removed dependency:</strong>{" "}
+                  <code>@upstash/redis</code> and the <code>UPSTASH_*</code>{" "}
+                  settings.
+                </li>
+                <li>
+                  <strong>Tests:</strong> 1,069 across 68 test suites, plus
+                  storage contract cases for partial trip edits that run
+                  against both in-memory and Postgres storage.
+                </li>
+              </ul>
+            </Subsection>
+          </section>
+
+          <section className="space-y-6">
+            <header className="space-y-1">
+              <h2 className="text-2xl font-semibold tracking-tight">
                 v1.7.1 — Calendar sync leaves invited guests alone, cleared fields stick
               </h2>
               <p className="text-sm text-muted-foreground">December 16, 2026</p>
