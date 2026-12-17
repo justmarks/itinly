@@ -27,9 +27,9 @@ describe("body-parser limits per route bucket", () => {
     const huge = "x".repeat(80 * 1024);
 
     const res = await request(app)
-      .post("/api/v1/auth/refresh")
+      .post("/api/v1/auth/google/gmail")
       .set("Content-Type", "application/json")
-      .send({ refreshToken: huge });
+      .send({ code: huge });
 
     // Express body-parser surfaces oversize bodies as 413 Payload Too
     // Large via its `PayloadTooLargeError`. Asserting on the status
@@ -45,12 +45,12 @@ describe("body-parser limits per route bucket", () => {
     });
 
     const res = await request(app)
-      .post("/api/v1/auth/refresh")
+      .post("/api/v1/auth/google/gmail")
       .set("Content-Type", "application/json")
-      .send({ refreshToken: "small-token" });
+      .send({ code: "small-code" });
 
     // No 413 here — the body fits under 64kb. The route itself fails
-    // because no Google client is wired up in this app, but that's
+    // (no bearer token, so `requireAuth` returns 401), but that's
     // not 413.
     expect(res.status).not.toBe(413);
   });

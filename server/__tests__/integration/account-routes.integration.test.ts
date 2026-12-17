@@ -34,6 +34,10 @@ import {
   tripShares,
   pushSubscriptions,
   connections,
+  places,
+  emailScanSchedules,
+  emailScanRuns,
+  tripUserCalendarSyncs,
 } from "../../src/db/schema";
 import type { SupabaseAdmin } from "../../src/services/supabase-admin";
 
@@ -249,7 +253,7 @@ describe("DELETE /api/v1/account", () => {
   beforeEach(async () => {
     // CASCADE order: trip-child tables first, then everything else.
     await dbClient.db.execute(
-      sql`TRUNCATE TABLE trips, share_rules, processed_emails, user_settings, push_subscriptions, connections CASCADE`,
+      sql`TRUNCATE TABLE trips, share_rules, processed_emails, user_settings, push_subscriptions, connections, email_scan_schedules CASCADE`,
     );
     harness.supabaseAdmin.deleteUser.mockClear();
     // Stub `fetch` so the route's upstream-revoke calls don't hit the
@@ -394,6 +398,88 @@ describe("DELETE /api/v1/account", () => {
     ).toBe(true);
   });
 
+  it("also wipes places, scan schedules + runs, and the user's calendar-sync rows on other people's trips", async () => {
+    await seedUserFixtures(dbClient, USER_ID, "victim");
+    await seedUserFixtures(dbClient, OTHER_USER_ID, "sibling");
+
+    await dbClient.db.insert(places).values([
+      { id: "victim-place-1", tripId: "victim-trip-1", userId: USER_ID },
+      { id: "sibling-place-1", tripId: "sibling-trip-1", userId: OTHER_USER_ID },
+    ]);
+    const nextRunAt = new Date(Date.now() + 60 * 60 * 1000);
+    await dbClient.db.insert(emailScanSchedules).values([
+      {
+        id: "victim-sched-1",
+        userId: USER_ID,
+        provider: "google",
+        frequency: "daily",
+        nextRunAt,
+      },
+      {
+        id: "sibling-sched-1",
+        userId: OTHER_USER_ID,
+        provider: "microsoft",
+        frequency: "weekly",
+        nextRunAt,
+      },
+    ]);
+    await dbClient.db.insert(emailScanRuns).values([
+      {
+        id: "victim-run-1",
+        scheduleId: "victim-sched-1",
+        userId: USER_ID,
+        status: "succeeded",
+      },
+      {
+        id: "sibling-run-1",
+        scheduleId: "sibling-sched-1",
+        userId: OTHER_USER_ID,
+        status: "succeeded",
+      },
+    ]);
+    // The deleted user synced the sibling's shared trip to their own
+    // calendar. The FK cascade from `trips` doesn't reach this row (the
+    // sibling's trip survives), so the route has to delete it directly.
+    // The sibling's own sync row on the same trip must survive.
+    await dbClient.db.insert(tripUserCalendarSyncs).values([
+      {
+        id: "victim-sync-on-sibling-trip",
+        tripId: "sibling-trip-1",
+        userId: USER_ID,
+        calendarId: "victim-cal",
+      },
+      {
+        id: "sibling-sync-on-own-trip",
+        tripId: "sibling-trip-1",
+        userId: OTHER_USER_ID,
+        calendarId: "sibling-cal",
+      },
+    ]);
+
+    await request(harness.app)
+      .delete("/api/v1/account")
+      .set("x-test-user-id", USER_ID)
+      .expect(204);
+
+    const placeIds = (await dbClient.db.select().from(places)).map((r) => r.id);
+    expect(placeIds).toEqual(["sibling-place-1"]);
+
+    const scheduleIds = (
+      await dbClient.db.select().from(emailScanSchedules)
+    ).map((r) => r.id);
+    expect(scheduleIds).toEqual(["sibling-sched-1"]);
+
+    const runIds = (await dbClient.db.select().from(emailScanRuns)).map(
+      (r) => r.id,
+    );
+    expect(runIds).toEqual(["sibling-run-1"]);
+
+    const syncIds = (
+      await dbClient.db.select().from(tripUserCalendarSyncs)
+    ).map((r) => r.id);
+    expect(syncIds).toEqual(["sibling-sync-on-own-trip"]);
+  });
+
   it("returns 204 even when the upstream revoke fetch fails", async () => {
     await seedUserFixtures(dbClient, USER_ID, "victim");
     const store = new ConnectionsStore(dbClient, null);
@@ -447,5 +533,20 @@ describe("DELETE /api/v1/account", () => {
 
   it("rejects requests with no auth", async () => {
     await request(harness.app).delete("/api/v1/account").expect(401);
+  });
+
+  it("rejects a pre-Phase-6 Google access token and deletes nothing", async () => {
+    await seedUserFixtures(dbClient, USER_ID, "victim");
+
+    await request(harness.app)
+      .delete("/api/v1/account")
+      .set("Authorization", "Bearer ya29.legacy-google-access-token")
+      .expect(401);
+
+    expect(
+      await countRows(dbClient, trips, { name: "userId" }, USER_ID),
+    ).toBe(1);
+    expect(harness.supabaseAdmin.deleteUser).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

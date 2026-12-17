@@ -26,10 +26,9 @@ initMonitoring();
 
 const isProduction = config.nodeEnv === "production";
 
-// `createApp` is async — ShareRegistry and PushSubscriptionStore
-// hydrate from Postgres (when a database is
-// configured) before the server starts accepting requests. Without a
-// database, hydrate is a no-op.
+// `createApp` is async — ShareRegistry + PushSubscriptionStore hydrate
+// from Postgres (when a dbClient is configured) before the server
+// starts accepting requests. Without a dbClient hydrate is a no-op.
 async function bootstrap(): Promise<void> {
   // Resolve the active backend. Explicit STORAGE_BACKEND wins;
   // unset falls back to `postgres` in production and `memory` in dev.
@@ -38,6 +37,16 @@ async function bootstrap(): Promise<void> {
   // `docs/backend-migration-plan.md`.
   const backend: "postgres" | "memory" =
     config.storage.backend ?? (isProduction ? "postgres" : "memory");
+
+  // Supabase Auth is the only sign-in path since Phase 6. Without it a
+  // postgres-backed server would 401 every authenticated request, so
+  // refuse to boot rather than look healthy while nobody can sign in.
+  if (backend === "postgres" && !config.supabase.url) {
+    throw new Error(
+      "SUPABASE_URL is required when STORAGE_BACKEND=postgres " +
+        "(Supabase Auth is the only sign-in path).",
+    );
+  }
 
   // Boot a DB client when storage involves Postgres OR when Supabase
   // Auth is wired up (Supabase-authed users live exclusively on

@@ -9,7 +9,6 @@ import { createCalendarRoutes } from "./routes/calendar";
 import { configureAuth, requireAuth } from "./middleware/auth";
 import { createSupabaseAuth } from "./services/supabase-auth";
 import type { StorageProvider, StorageResolver } from "./services/storage";
-import { TokenStore } from "./services/token-store";
 import { ShareRegistry } from "./services/share-registry";
 import { ShareSnapshotStore } from "./services/share-snapshot-store";
 import { PushSubscriptionStore } from "./services/push-subscription-store";
@@ -79,11 +78,11 @@ export interface AppOptions {
 }
 
 /**
- * Async because ShareRegistry and PushSubscriptionStore hydrate from
- * Postgres on boot when a database is configured. Hydration is fire-and-forget-safe
- * (failures fall back to in-memory), but awaiting here lets the entry
- * point start the listener with a warm cache so the very first
- * post-restart request doesn't miss.
+ * Async because ShareRegistry + PushSubscriptionStore hydrate from
+ * Postgres on boot when a dbClient is configured. Hydration is
+ * fire-and-forget-safe (failures fall back to in-memory), but awaiting
+ * here lets the entry point start the listener with a warm cache so
+ * the very first post-restart request doesn't miss.
  */
 export async function createApp(options: AppOptions): Promise<express.Express> {
   const app = express();
@@ -205,10 +204,9 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
   // Shared services. With a dbClient (production) these write through
   // to Postgres and survive process restarts; without one (dev / tests)
   // they're plain in-memory.
-  // Encrypt refresh tokens at rest when TOKEN_ENCRYPTION_KEY is set.
-  // Unset key = plaintext storage (legacy behaviour, fine for dev/test).
+  // Encrypt `connections` refresh tokens at rest when
+  // TOKEN_ENCRYPTION_KEY is set. Unset key = plaintext (dev/test).
   const encryptionKey = loadEncryptionKey();
-  const tokenStore = new TokenStore();
   // Phase 2: ShareRegistry now persists to Postgres via dbClient when
   // available. Without Postgres it's in-memory only — fine for dev /
   // tests, but production needs `DATABASE_URL` set to keep share
@@ -223,17 +221,14 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     notificationSenderOverride ?? new NotificationSender(pushStore);
   const shareActivityTracker = new ShareActivityTracker();
 
-  // Hydrate caches from Postgres. No-op without a database configured.
-  await Promise.all([
-    shareRegistry.hydrate(),
-    pushStore.hydrate(),
-  ]);
+  // Hydrate caches from Postgres. No-op without a dbClient.
+  await Promise.all([shareRegistry.hydrate(), pushStore.hydrate()]);
 
-  // Phase 3: wire Supabase Auth as a secondary acceptance path on
-  // `requireAuth`. Configured iff SUPABASE_URL is set — otherwise
-  // `requireAuth` validates Google tokens only (the legacy path).
-  // Module-level state on `auth.ts` so existing call sites
-  // (`app.use(..., requireAuth, ...)`) don't need a factory rewrite.
+  // Supabase Auth is the only sign-in path (Phase 6 removed the legacy
+  // Google access-token flow). Configured iff SUPABASE_URL is set —
+  // otherwise `requireAuth` rejects every request. Module-level state
+  // on `auth.ts` so existing call sites (`app.use(..., requireAuth,
+  // ...)`) don't need a factory rewrite.
   if (config.supabase.url) {
     configureAuth({
       supabaseValidator: createSupabaseAuth({
@@ -300,29 +295,25 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     res.json({ status: "ok", version: "0.1.0" });
   });
 
-  // Phase 4b-2: build the connector resolvers once. The store-backed
-  // path is only available when Postgres is wired up (dbClient
-  // exists) — without that, the resolvers fall back to the legacy
-  // `req.accessToken` / `req.gmailAccessToken` paths so memory-mode
-  // dev/tests continue to work identically to before. Phase 4c also
-  // threads `connectionsStore` into the auth routes so the Gmail-link
-  // handler can write directly to `connections` for Supabase users.
+  // Build the connector resolvers once. The store-backed path is only
+  // available when Postgres is wired up (dbClient exists) — without
+  // that, the resolvers fall back to the dev/test-only
+  // `req.accessToken` / `req.gmailAccessToken` fields so memory-mode
+  // dev/tests keep working. `connectionsStore` is also threaded into
+  // the auth routes so the Gmail-link handler can write its
+  // `connections` row.
   const connectionsStore =
     dbClient && requiresAuth
       ? new ConnectionsStore(dbClient, encryptionKey)
       : undefined;
   const connectorResolvers = createConnectorResolvers({ connectionsStore });
 
-  // Auth routes (no auth required)
-  // Pass shareRegistry so a successful login pre-warms registry entries
-  // for the user's trips — recovers from server restarts.
-  app.use(
-    "/api/v1/auth",
-    createAuthRoutes({ tokenStore, shareRegistry, connectionsStore }),
-  );
+  // Auth routes: just the Gmail-link code exchange, which gates
+  // itself with `requireAuth`.
+  app.use("/api/v1/auth", createAuthRoutes({ connectionsStore }));
 
   // Trip routes — require auth in any mode that has a real notion of
-  // user identity (drive, postgres). Memory mode is anonymous.
+  // user identity (postgres). Memory mode is anonymous.
   if (requiresAuth) {
     app.use("/api/v1/trips", requireAuth, createTripRoutes({
       resolveStorage,
@@ -343,15 +334,12 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     }));
   }
 
-  // Email routes — primary auth gates everything; the Gmail-specific
-  // routes (`/labels`, `/scan`) layer `requireGmailAuth` on top, fed
-  // by the same TokenStore so they can mint a Gmail-client access
-  // token from the user's stored refresh token. Memory-mode tests
-  // skip both guards.
+  // Email routes — primary auth gates everything; the mailbox token
+  // comes from `connections` via the connector resolver. Memory-mode
+  // tests skip auth.
   if (requiresAuth) {
     app.use("/api/v1/emails", requireAuth, createEmailRoutes({
       resolveStorage,
-      tokenStore,
       connectorResolvers,
     }));
   } else {
@@ -393,8 +381,8 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     shareSnapshotStore,
   }));
 
-  // Auto-share rule routes — owner-scoped, requires auth in drive /
-  // postgres modes. Memory mode skips auth.
+  // Auto-share rule routes — owner-scoped, requires auth in
+  // postgres mode. Memory mode skips auth.
   if (requiresAuth) {
     app.use("/api/v1/share-rules", requireAuth, createShareRuleRoutes({
       resolveStorage,
@@ -411,7 +399,7 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     }));
   }
 
-  // Push subscription routes — auth-required in drive / postgres modes
+  // Push subscription routes — auth-required in postgres mode
   // for the subscribe/unsubscribe endpoints; the public /push/config
   // endpoint is served from the same router and handles its own no-auth
   // case.
@@ -424,7 +412,7 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
   // Phase 3: per-user OAuth connections endpoints. Only wired when a
   // dbClient is available — the routes need the `connections` table
   // to do anything useful, and memory-mode dev/tests don't have it.
-  // Auth-required in drive / postgres modes (same as everything else).
+  // Auth-required in postgres mode (same as everything else).
   if (connectionsStore) {
     app.use(
       "/api/v1/connections",

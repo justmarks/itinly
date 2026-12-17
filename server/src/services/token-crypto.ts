@@ -1,11 +1,11 @@
 /**
  * AES-256-GCM encryption for refresh tokens at rest.
  *
- * Refresh tokens persisted to Postgres grant long-lived access to a
- * user's Gmail / Calendar / Outlook. Anyone with read access to the
- * database (a leaked credential, a compromised host, a careless
- * backup) can use them as-is. Encrypting them with a server-held key
- * means the dump alone isn't enough — an attacker needs the key too.
+ * Refresh tokens stored in the `connections` table grant long-lived
+ * access to a user's mailbox and calendar. Anyone with read access to
+ * the database (a leaked connection string, a careless backup) could
+ * use them as-is. Encrypting them with a server-held key means the dump
+ * alone isn't enough — an attacker needs the key too.
  *
  * Format on disk: `v1:<nonce-hex>:<ciphertext-hex>:<tag-hex>`
  *   - Versioned prefix (`v1:`) so we can migrate to a stronger scheme
@@ -15,13 +15,10 @@
  *   - 16-byte auth tag, validated on decrypt — wrong key or tampered
  *     ciphertext throws.
  *
- * Backwards compatibility: this module only handles the refresh-token
- * field. Other fields on a TokenEntry (userId, email, updatedAt) stay
- * plaintext for debuggability — they aren't credentials. Old entries
- * stored before encryption was wired up will have a plain refresh token
- * (no `v1:` prefix); `isEncrypted()` lets the reader detect and route
- * accordingly. New writes always go through `encryptToken()` when a key
- * is configured.
+ * Backwards compatibility: rows stored before encryption was wired up
+ * hold a plain refresh token (no `v1:` prefix); `isEncrypted()` lets
+ * the reader detect and route accordingly. New writes always go
+ * through `encryptToken()` when a key is configured.
  */
 
 import { createCipheriv, createDecipheriv, randomBytes } from "crypto";

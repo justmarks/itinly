@@ -2,8 +2,8 @@
 --
 -- `share_snapshots` replaces the Redis hash `share-snapshots`: the title
 -- and date range shown in the unfurl card for /shared/:token. It was the
--- last Redis state worth keeping (the legacy Google TokenStore goes away
--- with phase 6 and is now in-memory only), so Upstash can be dropped.
+-- last Redis state worth keeping (the legacy Google TokenStore was
+-- deleted in phase 6), so Upstash can be dropped.
 --
 -- No secondary index: every read and write is by primary key.
 --

@@ -52,7 +52,6 @@ this whole class of issue evaporates when Vercel is the host.
      - **Production:** `https://itinly.up.railway.app/api/v1`
      - **Preview:** `https://itinly-preview.up.railway.app/api/v1`
      - **Development:** `http://localhost:3001/api/v1`
-   - `NEXT_PUBLIC_GOOGLE_CLIENT_ID` — Google OAuth client ID.
    - `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` — Google Maps API key.
    - `NEXT_PUBLIC_SITE_URL` — your Vercel deployment origin (e.g.
      `https://itinly.vercel.app` or your custom domain like

@@ -11,9 +11,9 @@
  * `requireAuth` runs upstream. Responses never include the encrypted
  * token columns — they only matter server-side (Phase 4 connectors).
  *
- * Auth source: writes require `req.authSource === 'supabase'`. Legacy
- * Google-token users keep using `TokenStore` for their refresh token
- * until phase 5 migrates them.
+ * Auth: every write requires a Supabase-authenticated request
+ * (`req.authSource === "supabase"`), the only sign-in path since
+ * Phase 6.
  */
 
 import { Router, type Request, type Response } from "express";
@@ -144,16 +144,10 @@ export function createConnectionsRoutes(
       res.status(401).json({ error: "Not authenticated" });
       return;
     }
-    // Only Supabase-authed users have connections rows — legacy users
-    // keep their tokens in TokenStore (in memory) until phase 5. Refusing
-    // here avoids cross-pollination during the coexistence window.
+    // Defence in depth: `requireAuth` only ever sets `supabase`, but a
+    // misconfigured mount (no `requireAuth`) must not write rows.
     if (req.authSource !== "supabase") {
-      res.status(400).json({
-        error:
-          "Connections can only be created by Supabase-authenticated " +
-          "requests. Legacy Google sessions use TokenStore.",
-        code: "LEGACY_AUTH_PATH",
-      });
+      res.status(401).json({ error: "Not authenticated" });
       return;
     }
 

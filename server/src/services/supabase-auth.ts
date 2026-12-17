@@ -8,11 +8,8 @@
  * `createRemoteJWKSet` caches it locally so per-request validation
  * doesn't round-trip to Supabase.
  *
- * Coexistence: the new `requireAuth` middleware tries this validator
- * first and falls back to the legacy Google access-token path (which
- * calls Google's userinfo endpoint) when the token isn't a Supabase
- * JWT. That lets old clients keep working until phase 5 migrates
- * them.
+ * `requireAuth` runs this validator on every authenticated request;
+ * since Phase 6 there is no other sign-in path.
  *
  * The validator returns the minimum set of claims the rest of the
  * app cares about — `sub` (Supabase user UUID) and `email` (verified
@@ -119,10 +116,10 @@ function extractClaims(payload: JWTPayload): SupabaseClaims {
 }
 
 /**
- * Cheap sniff: "is this token shaped like a Supabase JWT (versus the
- * opaque Google access token the legacy path expects)?" Used by
- * `requireAuth` to pick which validator to run before paying the cost
- * of a full JWT-verify failure.
+ * Cheap sniff: "is this token shaped like a Supabase JWT?" Used by
+ * `requireAuth` to reject obviously-wrong tokens (e.g. a stale
+ * pre-Phase-6 Google access token) before paying the cost of a full
+ * JWT-verify failure.
  *
  * Detection: real JWTs have exactly two dots and base64url-encoded
  * segments. Google's `ya29.*` access tokens have one dot and a totally

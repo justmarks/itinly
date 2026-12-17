@@ -2,9 +2,7 @@
 
 The API server stores OAuth refresh tokens in the Postgres
 `connections` table — tokens for users who signed in through Supabase
-Auth (Google or Microsoft, identity / email / calendar). (The legacy
-Google `TokenStore` keeps tokens in memory only and is deleted in phase
-6 of [`backend-migration-plan.md`](backend-migration-plan.md).)
+Auth (Google or Microsoft, identity / email / calendar).
 
 The table is owner-only under RLS, so the Supabase anon key can't
 read them through PostgREST. RLS doesn't protect against a leaked

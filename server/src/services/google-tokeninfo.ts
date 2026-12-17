@@ -5,8 +5,8 @@
  *
  * Lives here because the Supabase Connect-Gmail flow (auth-callback
  * page → `POST /api/v1/connections`) has no access to the Google
- * `oauth2Client` instance the legacy `/auth/google/gmail` route uses
- * with `fetchTokenScopes`. A raw HTTP fetch is enough.
+ * `oauth2Client` instance the `/auth/google/gmail` code-exchange route
+ * uses with `fetchTokenScopes`. A raw HTTP fetch is enough.
  *
  * Returns `null` on any failure (network, non-200, missing/empty
  * `scope` field). Callers must treat `null` as "could not validate"

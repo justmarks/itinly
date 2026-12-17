@@ -27,7 +27,7 @@ export const config = {
   /**
    * Separate OAuth client used exclusively for Gmail's restricted
    * `gmail.readonly` scope. Keeping Gmail off the primary client lets
-   * the primary client clear standard verification (Drive + Calendar
+   * the primary client clear standard verification (Calendar scopes
    * are sensitive but not restricted) without dragging the whole app
    * through Google's CASA security assessment. Users who opt into
    * email scanning consent to this client separately; it can stay in
@@ -77,9 +77,9 @@ export const config = {
   },
   /**
    * 32-byte encryption key (hex-encoded, 64 chars) for at-rest
-   * encryption of refresh tokens written to Postgres. When unset, refresh
-   * tokens persist as plaintext (legacy behaviour — fine for dev /
-   * tests, not recommended for production). Generate one with
+   * encryption of refresh tokens in the `connections` table. When
+   * unset, refresh tokens persist as plaintext (fine for dev / tests,
+   * not recommended for production). Generate one with
    * `openssl rand -hex 32`. See `services/token-crypto.ts` for the
    * format and `docs/token-encryption.md` for the rotation story.
    */
@@ -163,12 +163,11 @@ export const config = {
    * identity layer.
    *
    *   SUPABASE_URL — project URL, e.g. https://abcxyz.supabase.co.
-   *     When set, `requireAuth` accepts Supabase JWTs in addition to
-   *     legacy Google access tokens. Server only needs the URL; the
-   *     JWKS endpoint is derived from it and the JWT signature key
-   *     comes from there. When unset, `requireAuth` validates Google
-   *     tokens only (legacy behaviour, what every pre-phase-3 user
-   *     sends).
+   *     Required in production: `requireAuth` validates Supabase
+   *     JWTs only (Phase 6 removed the legacy Google access-token
+   *     path). Server only needs the URL; the JWKS endpoint is derived
+   *     from it and the JWT signature key comes from there. When
+   *     unset, every authenticated route returns 401.
    */
   supabase: {
     url: process.env.SUPABASE_URL || "",

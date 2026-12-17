@@ -256,13 +256,11 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
           };
         });
 
-      // Lets us correlate cross-device staleness reports against
-      // Drive's eventual-consistency window for files.list. When a
-      // user creates a trip on device A and another device B does
-      // GET /trips shortly after, the lag between the POST log and
-      // the first GET that includes the new trip is the Drive
-      // indexing lag. Latency is the Drive call itself, not total
-      // request time, so the signal is isolated from share-fetch.
+      // Lets us correlate cross-device staleness reports: when a user
+      // creates a trip on device A and device B does GET /trips
+      // shortly after, the POST log and this one bracket the gap.
+      // Latency is the storage call itself, not total request time,
+      // so the signal is isolated from share-fetch.
       console.log(
         `${listPrefix} GET /trips → owned=${ownedTrips.length}, shared=${sharedSummaries.length}, returned=${ownedSummaries.length + sharedSummaries.length}, listTripsMs=${listTripsMs}`,
       );
@@ -331,7 +329,7 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
 
     // Auto-share fan-out: if the owner has rules, spawn a TripShare on
     // this new trip for each. We re-save once after the loop rather
-    // than per-share to keep Drive writes bounded.
+    // than per-share to keep writes bounded.
     const { spawned } = await applyShareRulesToNewTrip(trip, storage, {
       req,
       shareRegistry,
@@ -342,7 +340,7 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
 
     // Pair with the GET /trips log so the gap between creation and
     // when other devices see the new trip in their refreshed list
-    // (Drive files.list eventual-consistency window) is greppable.
+    // is greppable.
     console.log(
       `[trips ${req.userEmail ?? "anon"}] POST /trips → created "${trip.title}" (id=${trip.id}, dates=${trip.startDate}..${trip.endDate}, autoShares=${spawned})`,
     );

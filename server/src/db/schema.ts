@@ -365,7 +365,7 @@ export const pushSubscriptions = pgTable(
 //     out for clearer "is gmail connected?" semantics).
 //
 // Tokens are AES-256-GCM encrypted at rest via the same
-// `token-crypto.ts` helpers TokenStore uses. Format: `v1:nonce-hex:
+// `token-crypto.ts` helpers. Format: `v1:nonce-hex:
 // ciphertext-hex:tag-hex`. Plain text columns so the format stays
 // debuggable via `psql` (you can see the version prefix); the
 // ciphertext itself is binary entropy.

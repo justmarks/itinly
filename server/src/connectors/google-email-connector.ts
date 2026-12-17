@@ -8,10 +8,8 @@
  * `GOOGLE_CLIENT_ID_GMAIL` / `GOOGLE_CLIENT_SECRET_GMAIL`) is
  * separate from the primary Google client so the primary stays off
  * the CASA-restricted path. The access token passed here is the
- * Gmail-specific token, sourced today by the `requireGmailAuth`
- * middleware reading the encrypted refresh_token from
- * `TokenStore` (in memory) and refreshing it against the Gmail client.
- * Phase 4a-2 will migrate that lookup to the `connections` table.
+ * Gmail-specific token, minted by `connectors/resolve.ts` from the
+ * user's Google email `connections` row.
  */
 
 import { GmailScanner } from "../services/gmail-scanner";

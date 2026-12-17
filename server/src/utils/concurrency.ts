@@ -1,13 +1,11 @@
 /**
  * Run `fn` over `items` with at most `concurrency` calls in flight at
- * once, preserving result order. Used by Drive-heavy code paths
- * (listTrips, fan-out backfill, cascade-revoke) so a user with N trips
- * doesn't pay N × ~300ms of sequential round-trips.
+ * once, preserving result order. Used by fan-out paths (share-rule
+ * backfill, cascade-revoke) so a user with N trips doesn't pay N
+ * sequential round-trips.
  *
- * Concurrency is bounded (rather than `Promise.all` unbounded) because
- * Google Drive starts rate-limiting at high parallelism — a 6-wide
- * worker pool stays comfortably under the per-user quota (~1000 req
- * per 100s) even when chained writes follow the reads. If a worker
+ * Concurrency is bounded (rather than `Promise.all` unbounded) so one
+ * user's fan-out can't take every connection in the Postgres pool. If a worker
  * throws, every other in-flight worker drains then the aggregated
  * promise rejects with the first error — no half-done writes left
  * pending.
