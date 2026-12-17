@@ -16,12 +16,7 @@
  * upstream-revoke calls fail, because the local row deletions already
  * make the account unusable and re-running the endpoint doesn't fix
  * a failed remote revoke (the local refresh tokens are gone).
- *
- * Auth gate: the Supabase Auth row is only deleted when
- * `req.authSource === "supabase"`. Legacy Google-token users (where
- * `req.userId` is a Google `sub`, not a Supabase UUID) just have
- * their Postgres rows + tokens dropped — there's no Auth row to
- * remove.
+
  */
 
 import { Router, type Request, type Response } from "express";
@@ -133,11 +128,10 @@ export function createAccountRoutes(
     }
 
     // Step 3: delete the Supabase Auth row so a fresh sign-in starts
-    // a new account. Only fire for Supabase-authed users — legacy
-    // Google-token sessions have `req.userId === <google-sub>`, not
-    // a Supabase UUID, and the admin endpoint would 404. When
-    // `supabaseAdmin` is null (env var unset) we skip silently and
-    // leave the Auth row for manual cleanup.
+    // a new account. `req.userId` is the Supabase user UUID for every
+    // authenticated request. When `supabaseAdmin` is null (env var
+    // unset) we skip silently and leave the Auth row for manual
+    // cleanup.
     if (supabaseAdmin && req.authSource === "supabase") {
       try {
         const result = await supabaseAdmin.deleteUser(userId);

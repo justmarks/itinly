@@ -129,6 +129,23 @@ queries due schedules (`enabled AND next_run_at <= now()`) and runs
 each one. Most ticks find zero due schedules and return in under a
 second; the tick is cheap.
 
+### Keep pg_cron / pg_net bookkeeping trimmed
+
+pg_cron writes a `cron.job_run_details` row for every run and never
+deletes them; pg_net stores every HTTP response in `net._http_response`
+and sweeps it continuously. On the free Nano tier a per-minute tick
+let those two tables dominate the database's Disk IO (Dec 2026: ~92%
+of all query time was pg_net's response cleanup). Keep the tick hourly
+and add a daily purge of the run history:
+
+```sql
+select cron.schedule(
+  'itinly-purge-cron-history',
+  '30 3 * * *',
+  $$delete from cron.job_run_details where end_time < now() - interval '7 days'$$
+);
+```
+
 To inspect the recent jobs / latencies:
 
 ```sql

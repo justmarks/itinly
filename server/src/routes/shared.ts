@@ -2,8 +2,12 @@ import { Router, type Request, type Response } from "express";
 import { timingSafeEqual } from "node:crypto";
 import type { StorageProvider, StorageResolver } from "../services/storage";
 import type { ShareRegistry } from "../services/share-registry";
+import type { ShareSnapshotStore } from "../services/share-snapshot-store";
 import type { ResolveOwnerStorage } from "../services/trip-access";
-import { createShareLinkRateLimiter } from "../middleware/rate-limit";
+import {
+  createSharePreviewRateLimiter,
+  createShareLinkRateLimiter,
+} from "../middleware/rate-limit";
 
 /**
  * Constant-time string compare used for the share-token lookup below.
@@ -37,13 +41,19 @@ export interface SharedRoutesOptions {
    * the request-level storage).
    */
   resolveOwnerStorage?: ResolveOwnerStorage;
+  /**
+   * Source for `GET /:token/preview` (unfurl title + date range). When
+   * absent the preview route always answers 404.
+   */
+  shareSnapshotStore?: ShareSnapshotStore;
 }
 
 /**
  * Public routes for accessing shared trips (no auth required).
  */
 export function createSharedRoutes(options: SharedRoutesOptions): Router {
-  const { resolveStorage, shareRegistry, resolveOwnerStorage } = options;
+  const { resolveStorage, shareRegistry, resolveOwnerStorage, shareSnapshotStore } =
+    options;
 
   // Support both a resolver function and a direct storage instance.
   const getStorage: StorageResolver =
@@ -54,6 +64,52 @@ export function createSharedRoutes(options: SharedRoutesOptions): Router {
   const router = Router();
   // Single instance so the in-memory counter is shared across requests.
   const shareLinkRateLimit = createShareLinkRateLimiter();
+  const sharePreviewRateLimit = createSharePreviewRateLimiter();
+
+  /**
+   * GET /shared/:token/preview
+   * Title + date range for the share page's Open Graph card. Called
+   * server-side by the web app's `generateMetadata`, so link-preview
+   * crawlers get a per-trip card. Returns only what the card shows.
+   *
+   * IO: the in-memory ShareRegistry screens out unknown tokens first, so
+   * junk or revoked tokens never reach Postgres. Known tokens cost one
+   * primary-key lookup on `share_snapshots`.
+   */
+  router.get(
+    "/:token/preview",
+    sharePreviewRateLimit,
+    async (req: Request, res: Response) => {
+      const token = req.params.token as string;
+      // In memory-mode dev nothing is registered (there's no signed-in
+      // owner), so only screen when the snapshots are in Postgres.
+      const screenedOut =
+        shareSnapshotStore?.isPersistent &&
+        shareRegistry &&
+        !shareRegistry.lookup(token);
+      if (!shareSnapshotStore || screenedOut) {
+        res.status(404).json({ error: "Shared trip not found" });
+        return;
+      }
+      try {
+        const snapshot = await shareSnapshotStore.get(token);
+        if (!snapshot) {
+          res.status(404).json({ error: "Shared trip not found" });
+          return;
+        }
+        // Crawlers and the web app can reuse this briefly; titles rarely
+        // change and a stale card for a few minutes is harmless.
+        res.set("Cache-Control", "public, max-age=300");
+        res.json(snapshot);
+      } catch (err) {
+        console.warn(
+          `[shared/${token.slice(0, 6)}…] preview lookup failed:`,
+          err instanceof Error ? err.message : err,
+        );
+        res.status(503).json({ error: "Preview unavailable" });
+      }
+    },
+  );
 
   router.get("/:token", shareLinkRateLimit, async (req: Request, res: Response) => {
     const token = req.params.token as string;

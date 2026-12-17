@@ -19,7 +19,7 @@ import { createShareRulesWriteRateLimiter } from "../middleware/rate-limit";
 
 /**
  * Concurrent saveTrip / cascade-revoke calls in the rule routes. Bounded
- * to keep us under Drive's per-user quota when the user has many trips
+ * to keep the Postgres pool from saturating when the user has many trips
  * (a 30-trip rule fan-out at concurrency 6 finishes in ~5 round-trips
  * instead of 30 sequential ones).
  */

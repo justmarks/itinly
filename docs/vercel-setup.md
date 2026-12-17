@@ -1,11 +1,11 @@
 # Vercel setup
 
 The web app deploys to Vercel so the share-link route
-(`/shared/[token]`) can run `generateMetadata` on the Edge runtime —
-that's what produces a per-trip Open Graph preview when someone pastes
-a share URL into Slack, iMessage, etc. (Snapshot data is written by the
-backend to Upstash Redis at share-creation time; the Edge route reads
-it.)
+(`/shared/[token]`) can run `generateMetadata` server-side — that's
+what produces a per-trip Open Graph preview when someone pastes a share
+URL into Slack, iMessage, etc. (Snapshot data is written by the backend
+to the Postgres `share_snapshots` table at share-creation time; the
+route fetches it from the API's `GET /shared/:token/preview`.)
 
 We picked Vercel after hitting an `@vercel/next` builder bug that
 double-prefixes monorepo paths when running `next-on-pages` against a
@@ -52,7 +52,6 @@ this whole class of issue evaporates when Vercel is the host.
      - **Production:** `https://itinly.up.railway.app/api/v1`
      - **Preview:** `https://itinly-preview.up.railway.app/api/v1`
      - **Development:** `http://localhost:3001/api/v1`
-   - `NEXT_PUBLIC_GOOGLE_CLIENT_ID` — Google OAuth client ID.
    - `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` — Google Maps API key.
    - `NEXT_PUBLIC_SITE_URL` — your Vercel deployment origin (e.g.
      `https://itinly.vercel.app` or your custom domain like
@@ -71,10 +70,6 @@ this whole class of issue evaporates when Vercel is the host.
      branch-alias URLs (`itinly-git-feat-foo-...`) match alongside
      per-deploy hash URLs (`itinly-7a3lt52rq-...`). Set on
      **Production only** — that's where the relay runs.
-   - `UPSTASH_REDIS_REST_URL` — Upstash REST URL. **Server-only — do
-     not prefix with `NEXT_PUBLIC_`.** Read by the Edge runtime in
-     `app/shared/[token]/page.tsx` to fetch the share snapshot.
-   - `UPSTASH_REDIS_REST_TOKEN` — Upstash REST token. Same — server-only.
 
 4. **Deploy.** Push to `main` (or click **Deploy** in the dashboard).
    First build takes ~3–5 minutes. Subsequent builds are faster thanks
@@ -199,17 +194,6 @@ prod when you duplicate, but verify after):
 
 Variables that **should** match across envs:
 
-- **`UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`** — Upstash's
-  free tier is one database per account, so preview shares prod's
-  Redis. Trade-off: share-snapshots and refresh tokens written from
-  the preview env land in the same `share-snapshots` / `tokens`
-  hashes prod reads. In practice this is benign — share tokens are
-  random IDs (no collisions) and refresh tokens key on the user's
-  Google subject (preview overwriting prod just refreshes the same
-  user's token). The cost is that test data accumulates in prod's
-  Redis and counts against free-tier storage / daily commands. If
-  you ever upgrade Upstash, give preview its own database and move
-  these to the "should not share" list.
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` — preview OAuth still
   relays through the prod origin (see "OAuth on preview deployments"
   above), so the preview backend needs to recognise codes minted
@@ -298,9 +282,11 @@ After a real share is created on the deployed app:
 If the unfurl shows the fallback ("Auto-generate travel itineraries
 from email confirmations"), check:
 
-- Vercel env vars include both Upstash secrets (without `NEXT_PUBLIC_`
-  prefix) for the matching environment (Production vs. Preview).
-- The share token actually exists in the `share-snapshots` Redis hash
-  (visible in the Upstash console).
+- `NEXT_PUBLIC_API_URL` points at the right API for the matching
+  environment (Production vs. Preview), and
+  `curl <api>/shared/<token>/preview` returns the title and dates.
+- The share token actually has a row in the `share_snapshots` table
+  (Supabase → Table editor). Shares created before Dec 2026 have no
+  row; they fall back to the generic card.
 - The route is built as **Dynamic / Edge** in the build log
   (`ƒ /shared/[token]`), not static.

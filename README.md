@@ -43,7 +43,7 @@ Auto-generate structured travel itineraries from email confirmations. Sign in wi
 | Auth | Supabase Auth (Google + Microsoft via OAuth) |
 | Monorepo | pnpm 10 workspaces · Turborepo |
 | CI/CD | GitHub Actions · auto version bumping · Vercel deploy |
-| Hosting | Vercel (web, SSR + Edge runtime for share unfurls) · Railway (API) · Upstash Redis (share-token persistence) — all free tier |
+| Hosting | Vercel (web, SSR for share unfurls) · Railway (API) · Supabase (Postgres + Auth) — all free tier |
 
 ## Project Structure
 
@@ -59,7 +59,7 @@ itinly/
 │   │   │   ├── routes/           # trips, auth, shared, emails, calendar, connections
 │   │   ├── services/         # Storage (Postgres + InMemory), Gmail / Graph clients, email parser, token store
 │   │   ├── connectors/       # Provider-agnostic Email + Calendar connectors (Gmail / Outlook impls)
-│   │   └── middleware/       # Auth (Supabase JWT + legacy Google coexistence)
+│   │   └── middleware/       # Auth (Supabase JWT)
 │   └── __tests__/
 ├── .github/workflows/        # CI + auto version bump (Vercel handles deploys)
 ├── turbo.json                # Build pipeline
@@ -90,7 +90,7 @@ cp apps/web/.env.example apps/web/.env.local
 # Edit server/.env: at minimum set GOOGLE_CLIENT_ID/SECRET for sign-in
 # and DATABASE_URL + SUPABASE_URL for the auth + storage stack.
 # Edit apps/web/.env.local with the matching NEXT_PUBLIC_* values
-# (Supabase URL + anon key, Google client id, Maps API key).
+# (Supabase URL + anon key, Gmail client id, Maps API key).
 # See `docs/supabase-auth-setup.md` for the one-time Supabase /
 # Azure app-registration setup the new auth path depends on.
 ```
@@ -127,23 +127,23 @@ cd packages/shared && pnpm test
 cd server && pnpm test -- --testPathPattern="trips.test"
 ```
 
-Current coverage: **1115 tests** across 68 test suites.
+Current coverage: **1069 tests** across 68 test suites.
 
 This line is kept fresh by `scripts/update-test-count.mjs`. Before opening a PR that materially changes the test count, run `pnpm update-test-count`. CI fails the build when the line is stale (`pnpm check-test-count`).
 
 | Package | Tests | What's tested |
 |---------|-------|---------------|
 | `packages/shared` | 263 | Validators (incl. `html` / `eml` import schema branch and XLSX import schema, `provider` field on email scan request), date utils, currency formatting (including USD FX conversion), markdown + OneNote export, iCal export (VCALENDAR wrapper, TZID on flights, all-day hotels/car-rentals, VTIMEZONE DST offsets, overnight flight date advancement, floating datetimes, line folding, escaping), ID generation, segment label formatting, IATA airport lookup (code/city/name/keyword search, timezone resolution, normalisation), overlap detection, segment matching, meal suggestions, primary-location detection (bookend exclusion, asymmetric transfer days), trip schema migrations (incl. v1 → v2 history backfill), append-only trip-history helper (append, trim at 500, immutability), `sortByPrimaryEmail` stable-partition helper |
-| `server` | 664 | Trip + segment + todo CRUD, sharing (incl. recipient self-leave: success path, cross-recipient denial, owner-revoke path unchanged), costs, export (markdown + OneNote + PDF + iCal), trip history audit log across all mutation paths (segment / todo / trip / share / day-city / bulk-import; field-level diffs; no-op writes record nothing), email scanning + match detection across **both** Gmail and Outlook (provider-agnostic contract + parser-agnostic regression + destination routing), HTML + EML import pipeline, `EmailParser.htmlToText` + `emlToEmail`, XLSX trip importer (B/C column-layout auto-detection, day-of-month carry-forward, year-hint inference + year shift, Costs sheet → lodging attachment, import route), Google Calendar **and** Outlook Calendar sync + unsync (all-day events for hotels/car rentals, timed events with IANA TZ for flights, cross-provider TZ + DST wire-format parity, update-preserves-unmodified-fields), auth routes, shared route, contributor edit flow (resolveTripAccess + sharedWithEmail index), `requireAuth` middleware (silenced 401 from Google for expired tokens), CORS origin allow-list + preview-pattern matching, rate limiting on `/emails/scan`, `EmailParser` (time normalisation, cost/URL sanitisation, hotel defaults, cruise portsOfCall), SupabaseStorage + InMemoryStorage (shared contract), TokenStore, refresh-token AES-256-GCM encryption, ShareRegistry, ShareSnapshotStore (Edge-runtime unfurl previews) |
+| `server` | 664 | Trip + segment + todo CRUD, sharing (incl. recipient self-leave: success path, cross-recipient denial, owner-revoke path unchanged), costs, export (markdown + OneNote + PDF + iCal), trip history audit log across all mutation paths (segment / todo / trip / share / day-city / bulk-import; field-level diffs; no-op writes record nothing), email scanning + match detection across **both** Gmail and Outlook (provider-agnostic contract + parser-agnostic regression + destination routing), HTML + EML import pipeline, `EmailParser.htmlToText` + `emlToEmail`, XLSX trip importer (B/C column-layout auto-detection, day-of-month carry-forward, year-hint inference + year shift, Costs sheet → lodging attachment, import route), Google Calendar **and** Outlook Calendar sync + unsync (all-day events for hotels/car rentals, timed events with IANA TZ for flights, cross-provider TZ + DST wire-format parity, update-preserves-unmodified-fields), auth routes, shared route, contributor edit flow (resolveTripAccess + sharedWithEmail index), `requireAuth` middleware (Supabase JWT only), CORS origin allow-list + preview-pattern matching, rate limiting on `/emails/scan`, `EmailParser` (time normalisation, cost/URL sanitisation, hotel defaults, cruise portsOfCall), SupabaseStorage + InMemoryStorage (shared contract), account hard-delete (row wipe + Google / Microsoft revoke), refresh-token AES-256-GCM encryption, ShareRegistry, ShareSnapshotStore (Edge-runtime unfurl previews) |
 
 ## Google OAuth Setup
 
-> **New setups should use Supabase Auth** as the primary sign-in path —
-> see [`docs/supabase-auth-setup.md`](docs/supabase-auth-setup.md) for
-> the project + Azure-app-registration steps that unlock Google +
-> Microsoft sign-in side-by-side. The instructions below configure the
-> Google OAuth client itself (still required for Google sign-in and
-> for the Calendar / Gmail API scopes Supabase forwards to Google).
+> **Sign-in runs through Supabase Auth** — see
+> [`docs/supabase-auth-setup.md`](docs/supabase-auth-setup.md) for the
+> project + Azure-app-registration steps that unlock Google + Microsoft
+> sign-in side-by-side. The instructions below configure the Google
+> OAuth client itself (Supabase uses it for Google sign-in, and the
+> server uses it to refresh Google Calendar tokens).
 
 1. Go to the [Google Cloud Console](https://console.cloud.google.com/)
 2. Create a project (or select existing)
@@ -162,10 +162,6 @@ This line is kept fresh by `scripts/update-test-count.mjs`. Before opening a PR 
    GOOGLE_CLIENT_ID=your-client-id
    GOOGLE_CLIENT_SECRET=your-client-secret
    ```
-8. Set the frontend env var in `apps/web/.env.local`:
-   ```
-   NEXT_PUBLIC_GOOGLE_CLIENT_ID=your-client-id
-   ```
 
 ## Environment Variables
 
@@ -183,19 +179,16 @@ This line is kept fresh by `scripts/update-test-count.mjs`. Before opening a PR 
 | `DEBUG_EMAIL_SCHEDULE` | server | Set to `1` to enable scheduled email-scan lifecycle logs in Railway: cron tick fan-out, schedules picked up, per-schedule start/finish, cadence advance, and the run's final status / next-run timestamp. Failures already alert Sentry (and `console.error`) regardless, so this knob is only for tracking the happy path (success / "nothing new") without flooding Railway logs in steady state. |
 | `DEBUG_CONNECTIONS` | server | Set to `1` to enable verbose `/api/v1/connections` upsert tracing — logs `prevHadRefreshToken` / `nowHasRefreshToken` so we can tell apart "row was always tokenless" from "we clobbered a working token" without dumping the DB. Adds one extra `findByKey` per POST when enabled; off in prod. |
 | `DEBUG_CALENDAR` | server | Set to `1` to enable the `[calendar-list]` `tokeninfo` diagnostic — on Google calendar 403 scope errors, hits Google's `/tokeninfo` endpoint with the user's access token to dump the actual scopes the token carries. Off by default because the probe sends the token to an external endpoint; only enable when actively triaging a scopes-mismatch incident. |
-| `DEBUG_AUTH` | server | Set to `1` to log the auth middleware's coexistence trace — every request whose Supabase JWT validator rejects (legitimately, because the token is a legacy Google access token OR a stale JWT awaiting client refresh) emits a `[auth] supabase token not used …` line. Routine in steady state; only useful when triaging "why am I getting 401s after sign-in?" reports. Off by default so the log isn't flooded with one of these lines per request. |
+| `DEBUG_AUTH` | server | Set to `1` to log the auth middleware's coexistence trace — every request whose bearer token is rejected (a stale JWT awaiting client refresh, or a leftover pre-Supabase Google token) emits an `[auth] …` line. Routine in steady state; only useful when triaging "why am I getting 401s after sign-in?" reports. Off by default so the log isn't flooded with one of these lines per request. |
 | `TRUST_PROXY_HOPS` | server | Number of reverse-proxy hops in front of Express. Defaults to `1` (single PaaS proxy — Railway / Fly / Cloud Run). Set to `0` for direct exposure (no proxy); set higher (rare) when behind a chain. Powers `app.set('trust proxy', n)` so `req.ip` resolves to the real client IP instead of the proxy's, which is critical for IP-based rate limiting on auth + share-link routes. Never set higher than the actual hop count — overshooting lets a client spoof their IP via a forged `X-Forwarded-For`. |
-| `UPSTASH_REDIS_REST_URL` | server **and** apps/web | Upstash Redis REST URL. Server uses it for token/share registry persistence; web reads it on the Edge runtime to render share unfurl previews. |
-| `UPSTASH_REDIS_REST_TOKEN` | server **and** apps/web | Upstash Redis REST token (server-only on web — set as a non-public Vercel env var). |
-| `TOKEN_ENCRYPTION_KEY` | server | Hex-encoded 32-byte key (64 hex chars) for AES-256-GCM encryption of refresh tokens at rest. Generate with `openssl rand -hex 32`. Unset = plaintext storage (fine for dev/tests, not recommended in production). See `docs/redis-persistence.md` for the rotation story. |
+| `TOKEN_ENCRYPTION_KEY` | server | Hex-encoded 32-byte key (64 hex chars) for AES-256-GCM encryption of refresh tokens at rest. Generate with `openssl rand -hex 32`. Unset = plaintext storage (fine for dev/tests, not recommended in production). See `docs/token-encryption.md` for the rotation story. |
 | `DATABASE_URL` | server | Postgres connection string. Required for Supabase-authed users (Phase 3b+) — without it, signed-in-via-Supabase requests fail with `Supabase-authed user hit a server without DATABASE_URL configured`. **From Railway, you MUST use Supabase's Session pooler URL (port 5432), not the Direct connection URL** — Direct is IPv6-only and Railway is IPv4-only. Format: `postgresql://postgres.<project-ref>:<password>@aws-X-<region>.pooler.supabase.com:5432/postgres`. Get it from Supabase Dashboard → Project Settings → Database → Connection string → **Session pooler** tab. Don't use `sslmode=verify-full` on the pooler — drop the param or use `sslmode=require`. See `server/.env.example` for the full rationale. |
-| `SUPABASE_URL` | server | Supabase project URL (e.g. `https://<ref>.supabase.co`). When set, `requireAuth` accepts Supabase JWTs alongside legacy Google tokens. Unset = legacy Google-only auth. |
+| `SUPABASE_URL` | server | Supabase project URL (e.g. `https://<ref>.supabase.co`). Required in production: `requireAuth` validates Supabase JWTs only, and the server refuses to boot with `STORAGE_BACKEND=postgres` when it's unset. |
 | `NEXT_PUBLIC_API_URL` | apps/web | Backend URL (default: `http://localhost:3001/api/v1`) |
 | `NEXT_PUBLIC_SENTRY_DSN` | apps/web | Sentry browser DSN. Must be `NEXT_PUBLIC_` to be embedded in the static bundle. Unset disables Sentry on the client. |
-| `NEXT_PUBLIC_SUPABASE_URL` | apps/web | Supabase project URL (Phase 3b). When set together with the anon key, the login pages route Google + Microsoft sign-in through Supabase Auth instead of the legacy custom Google OAuth flow. Unset → legacy flow stays active. |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | apps/web | Supabase project anon key (Phase 3b). Pair with `NEXT_PUBLIC_SUPABASE_URL`. The anon key is safe to ship in the public bundle — row-level-security policies on the Postgres side are what gate data access. |
+| `NEXT_PUBLIC_SUPABASE_URL` | apps/web | Supabase project URL. Required — the login pages route Google + Microsoft sign-in through Supabase Auth. Unset → sign-in shows "not configured". |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | apps/web | Supabase project anon key. Pair with `NEXT_PUBLIC_SUPABASE_URL`. The anon key is safe to ship in the public bundle — row-level-security policies on the Postgres side are what gate data access. |
 | `NEXT_PUBLIC_SITE_URL` | apps/web | Origin used by `metadataBase` for absolute OG image URLs. Set to the deployed origin (e.g. `https://itinly.vercel.app` or `https://itinly.app`). |
-| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | apps/web | Google OAuth client ID for frontend |
 | `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` | apps/web | Google Maps API key (enables Map tab) |
 | `NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID` | apps/web | Cloud map ID for styled markers (optional; defaults to demo ID) |
 | `NEXT_PUBLIC_PROD_ORIGIN` | apps/web | Production origin (e.g. `https://itinly.vercel.app`). Set in Vercel for both **Production and Preview**. Drives the OAuth preview-relay: previews send Google's `redirect_uri` here (the only value Google has registered) and are bounced back via `state.origin`. Leave unset locally. See [docs/vercel-setup.md](docs/vercel-setup.md#oauth-on-preview-deployments). |
@@ -207,7 +200,8 @@ Base URL: `/api/v1`
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/auth/google` | Exchange Google auth code for tokens |
+| `POST` | `/auth/google/gmail` | Exchange a Gmail-client auth code and store the Gmail connection |
+| `DELETE` | `/account` | Hard-delete the signed-in account: all rows, provider tokens revoked, Supabase Auth user removed |
 | `GET` | `/trips` | List all trips |
 | `POST` | `/trips` | Create a new trip |
 | `POST` | `/trips/import-xlsx` | One-shot import a full trip from a OneNote-exported XLSX workbook |
@@ -301,7 +295,7 @@ Use [conventional commits](https://www.conventionalcommits.org/) (`feat:`, `fix:
 - [x] **Phase 1** — Foundation: monorepo, types, Zod schemas, Express API, tests
 - [x] **Phase 2** — Core UI: Next.js web app, itinerary table, segment cards, inline editing
 - [x] **Phase 3** — Google OAuth: sign-in flow, auth middleware, protected routes
-- [x] **Phase 4** — Google Drive storage: per-user Drive persistence, token store, share registry. **(Superseded.)** Storage moved to Supabase Postgres in the migration tracked in [`docs/backend-migration-plan.md`](docs/backend-migration-plan.md); the legacy Drive path is retained today as a coexistence branch for users on the pre-Supabase build and will be removed in Phase 6 of that plan.
+- [x] **Phase 4** — Google Drive storage: per-user Drive persistence, token store, share registry. **(Superseded.)** Storage moved to Supabase Postgres in the migration tracked in [`docs/backend-migration-plan.md`](docs/backend-migration-plan.md); the Drive path and the legacy Google sign-in flow were removed in Phase 6 of that plan.
 - [x] **Phase 5** — Email processing: Gmail scanning + Claude AI parsing, segment match detection, USD cost normalization
 - [x] **Phase 6** — UX & export: PDF export (pdfkit), Timeline tab (Hipmunk/Gantt with grouped + chronological views, print-ready), Map tab (Google Maps pins + KML export)
 - [x] **Email file import** — paste or upload a saved `.html` or `.eml` message and run it through the same `EmailParser` pipeline (unblocks non-Gmail users)
@@ -333,12 +327,12 @@ A mobile-first parallel experience focused on consuming a planned trip rather th
 
 **Sharing:**
 
-A trip's owner can publish a read-only or contributor-edit link; recipients open it without signing in (view) or sign in to edit (contributor flow). Backed by a Redis-persisted share registry so links survive server restarts and Railway sleep cycles.
+A trip's owner can publish a read-only or contributor-edit link; recipients open it without signing in (view) or sign in to edit (contributor flow). Backed by a Postgres share registry so links survive server restarts and Railway sleep cycles.
 
 - [x] **Viewer + share creation** — desktop share dialog (`ShareTripDialog`) and mobile share sheet (`MobileShareSheet`); mobile uses `navigator.share` so the OS picks the channel (Messages, Mail, AirDrop, …); recipient lands at `/shared/[token]` (desktop) or `/m/shared` (mobile); per-share toggles for showing costs and todos
-- [x] **Server hardening** — `ShareRegistry` self-heal on registry miss (legacy users: rebuilds from the owner's Drive once any owner logs back in; Supabase users: reads the shares array off the trips table); Upstash Redis persistence for `TokenStore` + `ShareRegistry` so refresh tokens and share-token mappings survive process restarts (Supabase-authed users use Postgres-backed `connections` rows instead)
+- [x] **Server hardening** — `ShareRegistry` self-heal on registry miss (legacy users: rebuilds from the owner's Drive once any owner logs back in; Supabase users: reads the shares array off the trips table); Postgres persistence for `ShareRegistry` and `connections` so share-token mappings and refresh tokens survive process restarts
 - [x] **Cross-browser demo shares** — demo-mode share tokens are self-describing (`demo:tripId:perm:costs:todos:nonce`) so a recipient on any other browser running `?demo=true` can resolve them from their local sample trips
-- [x] **Per-trip unfurl previews** — `ShareSnapshotStore` writes a tiny title/dates snapshot to Redis on share creation; the public `/shared/[token]` page reads it on the Vercel Edge runtime in `generateMetadata` and renders a per-trip Open Graph card
+- [x] **Per-trip unfurl previews** — `ShareSnapshotStore` writes a tiny title/dates snapshot to Postgres on share creation; the public `/shared/[token]` page fetches it from the API's `GET /shared/:token/preview` in `generateMetadata` and renders a per-trip Open Graph card
 - [x] **Contributor edit flow** — shared trips with `permission: "edit"` show up in the recipient's own trip list with a "shared with you" badge; the recipient can open and edit them in place (writes go to the owner's Postgres rows — Drive for legacy-auth users still on the coexistence branch); read/write access is gated by a `resolveTripAccess(req, tripId, requiredPermission)` helper that checks owner-or-shared-with-edit-permission; `ShareRegistry` keeps an email index keyed on `sharedWithEmail` for fast lookup
 - [x] **Recipient self-leave** — a share recipient can remove themselves from a trip without waiting for the owner. Leave action lives on both the trip card (dashboard) and the trip detail page on desktop and mobile. Reuses the existing `DELETE /trips/:id/shares/:shareId` endpoint with the access gate relaxed: owners can revoke any share; non-owners can revoke a share row whose `sharedWithEmail` matches their authenticated email. Writes a `share.leave` audit entry (distinct from owner-initiated `share.revoke`) and pushes a notification to the *owner* ("X left your trip") rather than to the leaver. Anonymous link shares stay owner-only since there's no recipient identity to match
 - [x] **Auto-share rules** — owner-scoped rule that auto-shares every existing trip plus every future trip with a given recipient. On rule create, backfills a `TripShare` per existing trip; on trip create, fans out a share to every active rule. Each spawned share carries `originRuleId` so rule edits cascade onto its shares (and only its shares — manual shares to the same recipient stay untouched), and rule delete prompts the owner to choose between keeping existing shares or cascade-revoking them. Conflict policy on backfill is "upgrade only if stricter" (a rule will upgrade view → edit on a manual share, but never downgrade edit → view). One rule per `(owner, recipient)`; self-share rejected. Rule-level activity (create / edit / cascade-delete) collapses into a single push to the recipient instead of N per-share pushes. Surfaced as a dashboard panel on desktop (`AutoShareRulesPanel`) and a bottom sheet on mobile (`MobileAutoShareSheet`); shares originating from a rule render a "Via auto-share rule" pill in the per-trip share dialog so the owner can see at a glance which shares cascade-affect

@@ -365,7 +365,7 @@ export const pushSubscriptions = pgTable(
 //     out for clearer "is gmail connected?" semantics).
 //
 // Tokens are AES-256-GCM encrypted at rest via the same
-// `token-crypto.ts` helpers TokenStore uses. Format: `v1:nonce-hex:
+// `token-crypto.ts` helpers. Format: `v1:nonce-hex:
 // ciphertext-hex:tag-hex`. Plain text columns so the format stays
 // debuggable via `psql` (you can see the version prefix); the
 // ciphertext itself is binary entropy.
@@ -552,3 +552,25 @@ export const tripUserCalendarSyncs = pgTable(
     index("trip_user_calendar_syncs_user_idx").on(t.userId),
   ],
 );
+
+// Durable home for the public share-page unfurl preview (Open Graph
+// title + date range). Previously an Upstash Redis hash read directly
+// by the web app; now the web app asks the API
+// (`GET /shared/:token/preview`), which reads this table by primary
+// key. One row per share token, written at share creation and deleted
+// on revoke / trip delete. No FK to `trip_shares`: both writes are
+// fire-and-forget on separate pool connections, so the snapshot insert
+// can land before the share row does. `owner_user_id` exists only for
+// the RLS policy; nothing queries by it, so it isn't indexed.
+export const shareSnapshots = pgTable("share_snapshots", {
+  shareToken: text("share_token").primaryKey(),
+  ownerUserId: text("owner_user_id").notNull(),
+  title: text("title").notNull(),
+  startDate: date("start_date").notNull(),
+  endDate: date("end_date").notNull(),
+  dayCount: integer("day_count").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+

@@ -383,6 +383,19 @@ see; the bar for correctness is highest here.
 
 The one-way door.
 
+> **Status (2026-12):** done in code. `DriveStorage` and the Drive
+> helpers were removed earlier; the legacy Google sign-in flow
+> (`POST /auth/google`, `/auth/refresh`, `/auth/scopes`, `GET`/`DELETE
+> /auth/google/gmail`, the Google-userinfo branch of `requireAuth`,
+> `requireGmailAuth`, `TokenStore`) is gone, and `DELETE
+> /api/v1/account` hard-deletes a user. `share-fanout.ts` and
+> `share-registry.ts` stayed: they're the live sharing logic, now
+> Postgres-backed, not Drive leftovers. Upstash stays only for
+> `ShareSnapshotStore` (share-link unfurl previews), per the
+> "otherwise keep Upstash for that one purpose" rule below. Still
+> manual: drop the `drive.file` scope from the Google Cloud Console
+> OAuth client.
+
 **Build:**
 - Final notice email + 7-day grace.
 - Disable legacy auth flow (delete the alternate path in `app.ts`).
@@ -391,9 +404,11 @@ The one-way door.
 - Delete: `drive-storage.ts`, `drive-error.ts`,
   `share-snapshot-store.ts`, `share-fanout.ts`,
   `registry-rebuild.ts`, related tests.
-- If `TokenStore` is the only remaining Upstash consumer **and**
-  latency is acceptable, move it to Postgres too and drop Upstash
-  entirely. Otherwise keep Upstash for that one purpose.
+- ~~Drop Upstash entirely.~~ Done Dec 2026 (migration `0010`): share
+  previews → `share_snapshots`, read by the web app through
+  `GET /shared/:token/preview`; `TokenStore` was deleted with the
+  legacy sign-in flow. Upstash is no longer used;
+  `share-snapshot-store.ts` stays (now Postgres).
 - Update privacy policy. Add hard-delete account endpoint that wipes
   all rows + revokes all stored provider tokens at Google + Microsoft.
 

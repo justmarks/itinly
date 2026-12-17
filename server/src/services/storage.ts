@@ -10,8 +10,8 @@ import type {
 import type { ProcessedEmail } from "./processed-email";
 
 /**
- * Abstract storage interface. Allows swapping Google Drive
- * for an in-memory store during testing.
+ * Abstract storage interface. `SupabaseStorage` (Postgres) in
+ * production, `InMemoryStorage` in dev and tests.
  */
 export interface StorageProvider {
   listTrips(): Promise<Trip[]>;

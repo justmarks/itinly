@@ -23,7 +23,7 @@ export default function TermsPage(): React.JSX.Element {
           <header className="space-y-2">
             <h1 className="text-3xl font-bold tracking-tight">Terms of Service</h1>
             <p className="text-sm text-muted-foreground">
-              Effective Date: May 13, 2026
+              Effective Date: December 16, 2026
             </p>
           </header>
 
@@ -147,8 +147,7 @@ export default function TermsPage(): React.JSX.Element {
             <h2 className="text-xl font-semibold">6. Third-Party Services</h2>
             <p>
               The Service depends on third-party providers, including
-              Google, Microsoft, Supabase, Anthropic, Vercel, Upstash, and
-              Sentry. Their respective terms and privacy policies apply to
+              Google, Microsoft, Supabase, Anthropic, Vercel, and Sentry. Their respective terms and privacy policies apply to
               your use of their portions of the Service. We are not
               responsible for the availability or conduct of these third
               parties.

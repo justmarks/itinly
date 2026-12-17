@@ -5,15 +5,15 @@
  *
  * Two access paths:
  *
- *   1. Owner — the trip lives in the requester's own Drive. The route
+ *   1. Owner — the trip is one of the requester's own rows. The route
  *      handler hits the request-scoped storage and gets the trip back.
- *   2. Shared contributor — the trip lives in some other user's Drive,
- *      but the share registry has an entry tying the requester's email
- *      to the trip with a known permission. We mint the *owner's*
- *      access token via `resolveOwnerStorage`, fetch from their Drive,
- *      and (when the requested permission ≤ granted permission) return
- *      that storage so subsequent saves write back into the owner's
- *      Drive — not a forked copy on the contributor's account.
+ *   2. Shared contributor — the trip belongs to some other user, but
+ *      the share registry has an entry tying the requester's email to
+ *      the trip with a known permission. We build the *owner's*
+ *      storage via `resolveOwnerStorage`, fetch from it, and (when the
+ *      requested permission ≤ granted permission) return that storage
+ *      so subsequent saves write back into the owner's rows — not a
+ *      forked copy on the contributor's account.
  *
  * Memory-mode dev / tests don't use the shared path: they share a
  * single InMemoryStorage so the owner branch always matches.
@@ -65,7 +65,7 @@ export interface ResolveTripAccessOptions {
 
 /**
  * Resolve a trip the requester is trying to access. Always tries the
- * owner path first (cheap — one Drive read). Falls through to the share
+ * owner path first (cheap — one owner-scoped read). Falls through to the share
  * registry only if the trip isn't in the requester's own storage.
  */
 export async function resolveTripAccess(
@@ -135,7 +135,7 @@ async function resolveSharedTrip(
   }
   if (!trip) {
     // Registry says we have access but the owner has since deleted the
-    // trip in Drive. Treat as 404 (we'll opportunistically clean up
+    // trip. Treat as 404 (we'll opportunistically clean up
     // stale registry entries elsewhere).
     return { ok: false, status: 404, reason: "trip-deleted-by-owner" };
   }
@@ -164,10 +164,10 @@ export interface SharedTripWithMeta {
 
 /**
  * List every trip that has been shared with `userEmail`. Groups by
- * owner so we mint each owner's access token at most once. Failures
- * (revoked tokens, deleted trips) are silently skipped — a contributor's
- * own owned trips should never be hidden because some other owner's
- * Drive happens to be unavailable.
+ * owner so we build each owner's storage at most once. Failures
+ * (deleted trips, transient read errors) are silently skipped — a
+ * contributor's own owned trips should never be hidden because some
+ * other owner's data happens to be unavailable.
  */
 export async function listSharedTrips(opts: {
   userEmail: string | undefined;
@@ -215,7 +215,7 @@ export async function listSharedTrips(opts: {
           shareId: shareRow.id,
         });
       } catch {
-        // Drive read failed for this trip — skip; the rest of the
+        // Owner read failed for this trip — skip; the rest of the
         // owner's shared trips can still resolve.
         continue;
       }

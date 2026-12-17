@@ -27,7 +27,7 @@ export const config = {
   /**
    * Separate OAuth client used exclusively for Gmail's restricted
    * `gmail.readonly` scope. Keeping Gmail off the primary client lets
-   * the primary client clear standard verification (Drive + Calendar
+   * the primary client clear standard verification (Calendar scopes
    * are sensitive but not restricted) without dragging the whole app
    * through Google's CASA security assessment. Users who opt into
    * email scanning consent to this client separately; it can stay in
@@ -76,25 +76,12 @@ export const config = {
     dsn: process.env.SENTRY_DSN || "",
   },
   /**
-   * Upstash Redis REST credentials — when both are set, TokenStore and
-   * ShareRegistry persist entries via Redis so they survive process
-   * restarts. Either var unset (or empty) is treated as "Redis disabled"
-   * so dev / tests transparently fall back to the in-memory paths.
-   *
-   * Source: Upstash Console → Databases → REST API. These are
-   * per-database credentials, not the account / management API key.
-   */
-  redis: {
-    url: process.env.UPSTASH_REDIS_REST_URL || "",
-    token: process.env.UPSTASH_REDIS_REST_TOKEN || "",
-  },
-  /**
    * 32-byte encryption key (hex-encoded, 64 chars) for at-rest
-   * encryption of refresh tokens written to Redis. When unset, refresh
-   * tokens persist as plaintext (legacy behaviour — fine for dev /
-   * tests, not recommended for production). Generate one with
+   * encryption of refresh tokens in the `connections` table. When
+   * unset, refresh tokens persist as plaintext (fine for dev / tests,
+   * not recommended for production). Generate one with
    * `openssl rand -hex 32`. See `services/token-crypto.ts` for the
-   * format and `docs/redis-persistence.md` for the rotation story.
+   * format and `docs/token-encryption.md` for the rotation story.
    */
   tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY || "",
   /**
@@ -176,12 +163,11 @@ export const config = {
    * identity layer.
    *
    *   SUPABASE_URL — project URL, e.g. https://abcxyz.supabase.co.
-   *     When set, `requireAuth` accepts Supabase JWTs in addition to
-   *     legacy Google access tokens. Server only needs the URL; the
-   *     JWKS endpoint is derived from it and the JWT signature key
-   *     comes from there. When unset, `requireAuth` validates Google
-   *     tokens only (legacy behaviour, what every pre-phase-3 user
-   *     sends).
+   *     Required in production: `requireAuth` validates Supabase
+   *     JWTs only (Phase 6 removed the legacy Google access-token
+   *     path). Server only needs the URL; the JWKS endpoint is derived
+   *     from it and the JWT signature key comes from there. When
+   *     unset, every authenticated route returns 401.
    */
   supabase: {
     url: process.env.SUPABASE_URL || "",
