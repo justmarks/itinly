@@ -1,3 +1,31 @@
+# itinly v1.8.0
+
+A behind-the-scenes release that makes itinly lighter on its database and simpler to run. **Saving a trip now writes only what changed**, so ticking a to-do or editing one segment no longer rewrites the whole trip. **Share-link previews live in itinly's own database** instead of a separate Redis service, so they survive server restarts. And the **old Google-only sign-in is gone**: every account now signs in through the same Google or Microsoft flow.
+
+## Faster, lighter saves
+
+- **Only changed rows are written.** Editing a trip used to delete and re-insert every segment, to-do, place and up to 500 history rows on each save. itinly now compares against what's stored and writes only the rows that changed, were added or were removed. Ticking a to-do writes one row instead of hundreds.
+- **Email scans stop rewriting their history.** Every scan, apply, dismiss and scheduled run used to rewrite the full list of processed emails. Those saves now use the same change-only approach.
+- **Created dates stick.** A side effect of the above: segment and to-do creation times are no longer reset on every edit.
+
+## Share-link previews
+
+- **Previews survive restarts.** The title and dates shown when you paste a share link into a chat app are now stored in Postgres and served by itinly's API, instead of an in-memory fallback that reset every time the server restarted. Links shared before this release show the generic card until they're re-shared.
+- **Upstash is no longer used.** itinly's privacy policy and terms list one less data provider (effective December 16, 2026).
+
+## Sign-in
+
+- **One sign-in path.** The legacy custom Google sign-in has been removed; Google and Microsoft sign-in both go through Supabase Auth. If you were still signed in the old way, you'll be signed out once and asked to sign in again. Connecting Gmail for email scans works as before.
+
+## Under the hood
+
+- **Migration `0010_share_snapshots`** adds the `share_snapshots` table with owner-only row-level security. New public endpoint `GET /api/v1/shared/:token/preview` serves previews, rate-limited per IP.
+- **Removed endpoints:** `POST /auth/google`, `POST /auth/refresh`, `GET /auth/scopes`, `GET` and `DELETE /auth/google/gmail`. The server now refuses to start in Postgres mode without `SUPABASE_URL`.
+- **Removed dependency:** `@upstash/redis` and the `UPSTASH_*` settings.
+- **Tests:** 1,069 across 68 test suites, plus storage contract cases for partial trip edits that run against both in-memory and Postgres storage.
+
+---
+
 # itinly v1.7.1
 
 Removing a trip from your calendar no longer cancels plans with friends. If you invited people to a synced itinly event (say, you added your travel companions to the dinner reservation), **turning off calendar sync or deleting that segment now leaves the event in place** on Google Calendar and Outlook, instead of deleting it and sending every guest a cancellation. Plus **clearing a field in the segment editor now sticks**.
