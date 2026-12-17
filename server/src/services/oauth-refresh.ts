@@ -6,8 +6,7 @@
  * Phase 4b-2: this layer powers `getActiveAccessToken` (in
  * `connections-token.ts`) which the resolver calls to mint per-
  * request tokens for Supabase-authed users from their `connections`
- * rows. Legacy users keep their existing `TokenStore` refresh path
- * (which mostly handles Gmail refresh today).
+ * rows.
  *
  * Each provider has its own token endpoint, scope handling, and
  * error envelope. The functions below intentionally don't share a
@@ -61,7 +60,7 @@ export class OAuthRefreshError extends Error {
 /**
  * Refreshes a Google OAuth access token. The `client` argument
  * picks which OAuth client config to use — `primary` for sign-in /
- * Drive / Calendar; `gmail` for the separate Gmail-only client
+ * Calendar; `gmail` for the separate Gmail-only client
  * (CASA isolation). Both call the same endpoint
  * (`https://oauth2.googleapis.com/token`) with different
  * credentials.

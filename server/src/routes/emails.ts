@@ -28,9 +28,6 @@ import { debugEmailScan } from "../utils/debug-log";
 import { recordHistory } from "../services/trip-history";
 import { expandLabelFilters } from "../services/email-scan-label-expansion";
 import { config } from "../config/env";
-import { requireGmailAuth } from "../middleware/auth";
-import type { TokenStore } from "../services/token-store";
-import type { RequestHandler } from "express";
 import type { ConnectionProvider } from "../services/connections-store";
 
 /**
@@ -107,17 +104,10 @@ function isDisallowedShareHost(hostname: string): boolean {
 export interface EmailRoutesOptions {
   resolveStorage: StorageResolver | StorageProvider;
   /**
-   * Required for routes that hit the Gmail API (`/labels`, `/scan`).
-   * When omitted, those routes still mount but reject every request
-   * with 503 — useful for tests / dev environments that don't exercise
-   * the Gmail flow. The other routes (storage-only) work without it.
-   */
-  tokenStore?: TokenStore;
-  /**
    * Phase 4b-2: pre-built connector resolvers bound to the
    * ConnectionsStore. When omitted (tests, memory mode), falls back
-   * to a default factory with no store — every request takes the
-   * legacy Gmail-via-`req.gmailAccessToken` path.
+   * to a default factory with no store, which binds a Google
+   * connector to the dev/test-only `req.gmailAccessToken`.
    */
   connectorResolvers?: ConnectorResolvers;
 }
@@ -775,7 +765,7 @@ function emailLogPrefix(
 }
 
 export function createEmailRoutes(options: EmailRoutesOptions): Router {
-  const { resolveStorage, tokenStore } = options;
+  const { resolveStorage } = options;
   const resolvers =
     options.connectorResolvers ?? createConnectorResolvers({});
 
@@ -786,22 +776,11 @@ export function createEmailRoutes(options: EmailRoutesOptions): Router {
 
   const router = Router();
 
-  // Routes that hit the Gmail API need an access token from the *Gmail*
-  // OAuth client, not the primary one. `requireGmailAuth` looks up the
-  // user's stored Gmail refresh token, refreshes it, and attaches the
-  // result as `req.gmailAccessToken`. When no TokenStore is wired up
-  // (memory-mode tests / local dev without persistence), the guard
-  // becomes a pass-through — the GmailScanner is mocked in tests, and
-  // memory-mode dev doesn't exercise the real Gmail API anyway.
-  const gmailGuard: RequestHandler = tokenStore
-    ? requireGmailAuth(tokenStore)
-    : (_req, _res, next) => next();
-
   /**
    * GET /emails/labels
    * List Gmail labels for the authenticated user.
    */
-  router.get("/labels", gmailGuard, async (req: Request, res: Response) => {
+  router.get("/labels", async (req: Request, res: Response) => {
     try {
       const resolved = await resolvers.resolveEmailConnector(
         req,
@@ -893,7 +872,7 @@ export function createEmailRoutes(options: EmailRoutesOptions): Router {
    * expensive and users don't need to hammer this button.
    */
   const scanRateLimiter = createEmailScanRateLimiter();
-  router.post("/scan", scanRateLimiter, gmailGuard, async (req: Request, res: Response) => {
+  router.post("/scan", scanRateLimiter, async (req: Request, res: Response) => {
     // Declared outside the try so the catch block at the bottom can
     // include it in error logs without falling out of scope.
     const scanPrefix = emailLogPrefix("email-scan", req.userEmail);
@@ -945,9 +924,8 @@ export function createEmailRoutes(options: EmailRoutesOptions): Router {
       }
 
       // Scan via the provider-agnostic resolver — picks Google or
-      // Microsoft based on the user's `connections` (phase 4b-2),
-      // with the legacy `req.gmailAccessToken` fallback for users
-      // still on the pre-Supabase auth path. Capture the provider +
+      // Microsoft based on the user's `connections` (phase 4b-2).
+      // Capture the provider +
       // account metadata so we can stamp each ProcessedEmail with
       // it — helps observability + supports a future multi-mailbox
       // picker.
@@ -1421,7 +1399,7 @@ export function createEmailRoutes(options: EmailRoutesOptions): Router {
    *
    * Auth/connector/rate-limit guards mirror /scan exactly.
    */
-  router.post("/scan/stream", scanRateLimiter, gmailGuard, async (req: Request, res: Response) => {
+  router.post("/scan/stream", scanRateLimiter, async (req: Request, res: Response) => {
     const scanPrefix = emailLogPrefix("email-scan", req.userEmail);
 
     // Validate before opening the SSE stream — once headers are sent

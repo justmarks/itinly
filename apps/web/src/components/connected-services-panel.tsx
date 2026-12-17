@@ -20,9 +20,9 @@
  *   Disconnect → `DELETE /api/v1/connections/:id` → row is
  *                soft-deleted (status='revoked'); list refreshes.
  *
- * Today this panel only surfaces Microsoft. Google connections live
- * on the legacy `TokenStore` path (Gmail) / `req.accessToken` path
- * (Calendar) and migrate to `/connections` in subsequent commits.
+ * Connect Gmail is the exception: it runs the hand-rolled Gmail OAuth
+ * client flow (`startGmailLink`, see `lib/oauth.ts`), whose callback
+ * also writes a `/connections` row.
  */
 
 import { useState } from "react";
@@ -361,8 +361,8 @@ export function ConnectedServicesPanel(): React.JSX.Element {
   // Calendar) need a Supabase session under the hood. On deploys
   // where Supabase isn't configured at all, those buttons would
   // toast "Sign-in is not configured" on every click — hide them
-  // instead. Connect Gmail is on the legacy custom-OAuth flow and
-  // works either way, so it stays visible regardless.
+  // instead. Connect Gmail runs its own OAuth client flow, so it
+  // stays visible regardless.
   const supabaseAvailable = isSupabaseConfigured();
 
   function handleConnectGmail(): void {
@@ -376,9 +376,9 @@ export function ConnectedServicesPanel(): React.JSX.Element {
     setBusyAction("connect-google-email");
     try {
       // startGmailLink redirects via window.location — control doesn't
-      // come back from this call. The legacy callback branch (flow="gmail")
-      // handles the round-trip, which now writes a `connections` row for
-      // Supabase-authed users via the auth route's Phase 4c handler.
+      // come back from this call. The callback's Gmail branch
+      // (flow="gmail") handles the round-trip, which writes a
+      // `connections` row via `POST /auth/google/gmail`.
       const returnTo =
         typeof window !== "undefined" &&
         window.location.pathname.startsWith("/m")

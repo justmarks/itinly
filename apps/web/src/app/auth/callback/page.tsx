@@ -308,7 +308,7 @@ async function syncConnections(
 
 export default function AuthCallbackPage(): React.JSX.Element {
   const router = useRouter();
-  const { login, linkGmail } = useAuth();
+  const { linkGmail } = useAuth();
   const [error, setError] = useState<React.ReactNode | null>(null);
   /**
    * When the error came from a capability-link POST (the user
@@ -379,14 +379,14 @@ export default function AuthCallbackPage(): React.JSX.Element {
       return;
     }
 
-    // Discriminator between the legacy custom Google flow and the new
-    // Supabase flow: the legacy flow ships a base64-encoded JSON state
-    // we control; Supabase ships its own opaque state. Try to decode
-    // first — if it parses, route to legacy; else assume Supabase.
-    const legacyState = rawState ? decodeState(rawState) : null;
+    // Discriminator between the Connect Gmail flow and Supabase
+    // sign-in: the Gmail flow ships a base64-encoded JSON state we
+    // control; Supabase ships its own opaque state. Try to decode
+    // first — if it parses, it's ours; else assume Supabase.
+    const gmailState = rawState ? decodeState(rawState) : null;
 
-    if (legacyState) {
-      handleLegacyCallback(legacyState, code, url);
+    if (gmailState) {
+      handleGmailLinkCallback(gmailState, code, url);
       return;
     }
 
@@ -510,10 +510,10 @@ export default function AuthCallbackPage(): React.JSX.Element {
       }
     })();
 
-    function handleLegacyCallback(
+    function handleGmailLinkCallback(
       decoded: NonNullable<ReturnType<typeof decodeState>>,
-      legacyCode: string | null,
-      legacyUrl: URL,
+      gmailCode: string | null,
+      gmailUrl: URL,
     ): void {
       // Relay branch: this deployment is acting as the OAuth proxy for a
       // preview deployment. Don't touch sessionStorage here — the
@@ -527,13 +527,20 @@ export default function AuthCallbackPage(): React.JSX.Element {
           return;
         }
         const target = new URL("/auth/callback", decoded.origin);
-        target.search = legacyUrl.search;
+        target.search = gmailUrl.search;
         window.location.replace(target.toString());
         return;
       }
 
       const { expectedCsrf, returnTo } = consumeOAuthState();
-      if (!legacyCode) {
+      if ((decoded.flow ?? "primary") !== "gmail") {
+        // An in-flight sign-in started against the custom Google
+        // sign-in flow that Phase 6 removed. Sign-in is Supabase-only
+        // now, so send the user back to start over.
+        setError("That sign-in link has expired. Please sign in again.");
+        return;
+      }
+      if (!gmailCode) {
         setError("No authorization code received from Google.");
         return;
       }
@@ -546,17 +553,12 @@ export default function AuthCallbackPage(): React.JSX.Element {
       void (async () => {
         try {
           const redirectUri = getOAuthRedirectUri();
-          const flow = decoded.flow ?? "primary";
-          if (flow === "gmail") {
-            await linkGmail(legacyCode, redirectUri);
-          } else {
-            await login(legacyCode, redirectUri);
-          }
+          await linkGmail(gmailCode, redirectUri);
           router.replace(returnTo);
         } catch (err) {
           if (err instanceof TypeError && err.message === "Failed to fetch") {
             setError(
-              "Unable to reach the API server. Sign-in requires a running backend.",
+              "Unable to reach the API server. Linking Gmail requires a running backend.",
             );
           } else {
             setError(err instanceof Error ? err.message : "Sign-in failed.");
@@ -564,7 +566,7 @@ export default function AuthCallbackPage(): React.JSX.Element {
         }
       })();
     }
-  }, [login, linkGmail, router]);
+  }, [linkGmail, router]);
 
   if (error) {
     return (
