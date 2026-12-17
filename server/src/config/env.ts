@@ -76,26 +76,12 @@ export const config = {
     dsn: process.env.SENTRY_DSN || "",
   },
   /**
-   * Upstash Redis REST credentials — when both are set, the
-   * share-snapshot store writes unfurl-preview metadata for
-   * `/shared/[token]` to Redis (read on the edge by the web app).
-   * Either var unset (or empty) is treated as "Redis disabled" and
-   * unfurls fall back to the site's default description.
-   *
-   * Source: Upstash Console → Databases → REST API. These are
-   * per-database credentials, not the account / management API key.
-   */
-  redis: {
-    url: process.env.UPSTASH_REDIS_REST_URL || "",
-    token: process.env.UPSTASH_REDIS_REST_TOKEN || "",
-  },
-  /**
    * 32-byte encryption key (hex-encoded, 64 chars) for at-rest
    * encryption of refresh tokens in the `connections` table. When
    * unset, refresh tokens persist as plaintext (fine for dev / tests,
    * not recommended for production). Generate one with
    * `openssl rand -hex 32`. See `services/token-crypto.ts` for the
-   * format and `docs/redis-persistence.md` for the rotation story.
+   * format and `docs/token-encryption.md` for the rotation story.
    */
   tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY || "",
   /**

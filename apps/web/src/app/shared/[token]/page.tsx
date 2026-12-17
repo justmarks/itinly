@@ -5,7 +5,7 @@ import { getShareSnapshot } from "@/lib/share-snapshot";
 
 // Default Node serverless runtime. We previously set
 // `runtime = "edge"` here so unfurl crawlers got a per-trip title
-// fetched from Upstash with edge-distributed latency, but the bundle
+// fetched with edge-distributed latency, but the bundle
 // size for the Edge function exceeded Vercel Hobby's 1 MB cap (the
 // route's RSC payload pulled in `@vercel/og` and the framework
 // runtime). Node serverless has a 50 MB cap; the cold-start cost vs
@@ -13,7 +13,7 @@ import { getShareSnapshot } from "@/lib/share-snapshot";
 // the response for hours/days) and to real users (the service
 // worker caches the page after the first load).
 //
-// The metadata logic itself (Upstash lookup + classifyUserAgent +
+// The metadata logic itself (API preview lookup + classifyUserAgent +
 // `<meta>` tag emission) is unchanged. Only the runtime declaration
 // changed.
 
@@ -70,7 +70,7 @@ export async function generateMetadata({
     }),
   );
   if (!snapshot) {
-    // Token unknown or Redis unavailable — fall back to the static
+    // Token unknown or API unavailable — fall back to the static
     // root-layout metadata. Don't index a missing share.
     return {
       title: "Shared trip",

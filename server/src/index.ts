@@ -97,11 +97,6 @@ async function bootstrap(): Promise<void> {
       if (railwayCommit) parts.push(`commit=${railwayCommit.slice(0, 7)}`);
       console.log(`Railway: ${parts.join(" ")}`);
     }
-    if (config.redis.url && config.redis.token) {
-      console.log("Persistence: Upstash Redis (token store + share registry)");
-    } else {
-      console.log("Persistence: in-memory only (no Redis configured)");
-    }
     // Surface VAPID config at boot so misconfiguration is obvious
     // without anyone hitting /push/config. Partial config (only one
     // key) is louder than full-missing because it's almost always a

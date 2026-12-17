@@ -29,7 +29,6 @@ import {
   type SupabaseAdmin,
 } from "./services/supabase-admin";
 import { createConnectorResolvers } from "./connectors/resolve";
-import { createRedisStore, type RedisStore } from "./services/redis-store";
 import { loadEncryptionKey } from "./services/token-crypto";
 import { reportError } from "./services/monitoring";
 import { buildCorsOriginCheck, CorsOriginError } from "./middleware/cors-origin";
@@ -55,18 +54,6 @@ export interface AppOptions {
    * app uses it to construct per-user `SupabaseStorage` instances.
    */
   dbClient?: DbClient;
-  /**
-   * Test override: skip Redis even if env vars are set. Lets tests run
-   * deterministically without a live Redis instance.
-   */
-  disableRedis?: boolean;
-  /**
-   * Test override: inject a fake RedisStore (e.g. for asserting that
-   * write-through paths called the expected hash methods). Takes
-   * precedence over both `disableRedis` and the env-driven Upstash
-   * client constructed by `createRedisStore()`.
-   */
-  redisStore?: RedisStore | null;
   /**
    * Test override: provide a custom owner-storage resolver for the
    * contributor flow. In production this resolves to a per-owner
@@ -111,8 +98,6 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     mode,
     storage,
     dbClient,
-    disableRedis,
-    redisStore: redisStoreOverride,
     resolveOwnerStorage: resolveOwnerStorageOverride,
     notificationSender: notificationSenderOverride,
     supabaseAdmin: supabaseAdminOverride,
@@ -216,18 +201,9 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     });
   });
 
-  // Upstash Redis backs only the share-snapshot store (unfurl previews
-  // for `/shared/[token]`, read on the edge). When
-  // UPSTASH_REDIS_REST_URL/_TOKEN are unset it's a no-op.
-  // Tests can pass `redisStore` directly to inject a fake; otherwise
-  // `disableRedis` skips it entirely, and the default path builds a
-  // real Upstash client from env.
-  const redisStore =
-    redisStoreOverride !== undefined
-      ? redisStoreOverride
-      : disableRedis
-        ? null
-        : createRedisStore();
+  // Shared services. With a dbClient (production) these write through
+  // to Postgres and survive process restarts; without one (dev / tests)
+  // they're plain in-memory.
   // Encrypt `connections` refresh tokens at rest when
   // TOKEN_ENCRYPTION_KEY is set. Unset key = plaintext (dev/test).
   const encryptionKey = loadEncryptionKey();
@@ -236,10 +212,10 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
   // tests, but production needs `DATABASE_URL` set to keep share
   // tokens across restarts.
   const shareRegistry = new ShareRegistry(dbClient ?? null);
-  const shareSnapshotStore = new ShareSnapshotStore(redisStore);
+  const shareSnapshotStore = new ShareSnapshotStore(dbClient ?? null);
   // Phase 2: PushSubscriptionStore now persists to Postgres via
-  // dbClient when available. Same Redis-fallback caveat as
-  // ShareRegistry — production needs DATABASE_URL set.
+  // dbClient when available. Same caveat as ShareRegistry —
+  // production needs DATABASE_URL set.
   const pushStore = new PushSubscriptionStore(dbClient ?? null);
   const notificationSender =
     notificationSenderOverride ?? new NotificationSender(pushStore);
@@ -402,6 +378,7 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
     resolveStorage,
     shareRegistry,
     resolveOwnerStorage,
+    shareSnapshotStore,
   }));
 
   // Auto-share rule routes — owner-scoped, requires auth in

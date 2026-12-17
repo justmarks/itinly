@@ -100,7 +100,9 @@ export function applyShareToTrip(
   }
 
   if (shareSnapshotStore) {
-    shareSnapshotStore.set(share.shareToken, {
+    // `req.userId` is always set in authed modes; memory-mode dev has no
+    // user, and the owner column only feeds the RLS policy anyway.
+    shareSnapshotStore.set(share.shareToken, req.userId ?? "", {
       title: trip.title,
       startDate: trip.startDate,
       endDate: trip.endDate,

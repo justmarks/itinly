@@ -20,7 +20,6 @@ describe("body-parser limits per route bucket", () => {
     const app = await createApp({
       mode: "memory",
       storage: new InMemoryStorage(),
-      disableRedis: true,
     });
 
     // 80kb of nothing — comfortably over the 64kb auth bucket, well
@@ -43,7 +42,6 @@ describe("body-parser limits per route bucket", () => {
     const app = await createApp({
       mode: "memory",
       storage: new InMemoryStorage(),
-      disableRedis: true,
     });
 
     const res = await request(app)
@@ -63,7 +61,6 @@ describe("security headers", () => {
     const app = await createApp({
       mode: "memory",
       storage: new InMemoryStorage(),
-      disableRedis: true,
     });
     const res = await request(app).get("/health");
     expect(res.status).toBe(200);
