@@ -10,6 +10,7 @@ import {
   getOAuthRedirectUri,
   isAllowlistedRelayOrigin,
 } from "@/lib/oauth";
+import { consumeConsentReturn } from "@/lib/oauth-consent";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { AppLogo } from "@/components/app-logo";
 import { Button } from "@/components/ui/button";
@@ -504,7 +505,7 @@ export default function AuthCallbackPage(): React.JSX.Element {
           });
           return;
         }
-        router.replace(returnTo ?? "/");
+        router.replace(returnTo ?? consumeConsentReturn() ?? "/");
       } catch (err) {
         setError(err instanceof Error ? err.message : "Sign-in failed.");
       }

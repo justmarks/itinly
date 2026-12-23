@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { usePathname } from "next/navigation";
 import {
   Download,
   Mail,
@@ -62,6 +63,8 @@ function useIsMobileViewport(): boolean {
 export function IntroTourDialog(): React.JSX.Element | null {
   const { isAuthenticated, isLoading } = useAuth();
   const isDemo = useDemoMode();
+  // Never cover the connector approval screen with the welcome tour.
+  const isConsentScreen = usePathname()?.startsWith("/oauth/") ?? false;
   const { active, dismiss } = useHintActive("intro-tour");
   const isMobile = useIsMobileViewport();
   const { canInstall, isInstalled, promptInstall } = usePwaInstall();
@@ -77,11 +80,11 @@ export function IntroTourDialog(): React.JSX.Element | null {
   // the tour — demo visitors are exploring sample data, not onboarding.
   useEffect(() => {
     if (isLoading) return;
-    if (isDemo) return;
+    if (isDemo || isConsentScreen) return;
     if (!isAuthenticated) return;
     if (!active) return;
     setOpen(true);
-  }, [isAuthenticated, isLoading, isDemo, active]);
+  }, [isAuthenticated, isLoading, isDemo, isConsentScreen, active]);
 
   const steps = useMemo<TourStep[]>(() => {
     const base: TourStep[] = [

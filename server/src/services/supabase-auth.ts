@@ -27,6 +27,12 @@ export interface SupabaseClaims {
   email?: string;
   /** Which OAuth provider issued the token (e.g. "google", "azure"). */
   provider?: string;
+  /**
+   * Set only on tokens issued by Supabase's OAuth 2.1 server to a
+   * third-party app (e.g. the Claude connector). Such tokens are valid
+   * on `/mcp` and nowhere else.
+   */
+  clientId?: string;
 }
 
 export interface SupabaseAuthOptions {
@@ -112,7 +118,11 @@ function extractClaims(payload: JWTPayload): SupabaseClaims {
     const candidate = (appMetadata as { provider?: unknown }).provider;
     if (typeof candidate === "string") provider = candidate;
   }
-  return { sub: payload.sub, email, provider };
+  // Presence alone marks a delegated token, so a malformed value still
+  // counts: fail closed rather than treating it as a first-party session.
+  const clientId =
+    payload.client_id == null ? undefined : String(payload.client_id) || "unknown";
+  return { sub: payload.sub, email, provider, clientId };
 }
 
 /**

@@ -187,3 +187,22 @@ export function createSharePreviewRateLimiter(overrides?: Partial<Options>) {
     ...overrides,
   });
 }
+
+/**
+ * Rate limiter for the MCP connector. All Claude traffic arrives from a
+ * few Anthropic egress IPs, so the per-user key matters here: mount it
+ * after auth. A single question can fan out into several tool calls, so
+ * the budget is generous.
+ */
+export function createMcpRateLimiter(overrides?: Partial<Options>) {
+  return rateLimit({
+    windowMs: 60 * 1000,
+    limit: 120,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    skip: skipInTests,
+    keyGenerator: userOrIpKey,
+    message: { error: "Too many connector requests. Please slow down." },
+    ...overrides,
+  });
+}

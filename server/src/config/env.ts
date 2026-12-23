@@ -159,6 +159,14 @@ export const config = {
     databaseUrl: process.env.DATABASE_URL || "",
   },
   /**
+   * Read-only MCP connector (see docs/claude-connector.md).
+   * `MCP_PUBLIC_URL` is the exact public URL users paste into Claude,
+   * e.g. `https://api.example.com/mcp`. Unset disables the connector.
+   */
+  mcp: {
+    publicUrl: process.env.MCP_PUBLIC_URL || "",
+  },
+  /**
    * Phase 3 of the Drive→Supabase migration: Supabase Auth as the
    * identity layer.
    *
