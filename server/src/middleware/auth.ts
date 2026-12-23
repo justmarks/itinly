@@ -97,6 +97,13 @@ export async function requireAuth(
 
   try {
     const claims = await supabaseValidator(token);
+    // Third-party OAuth tokens are read-only and limited to `/mcp`.
+    // Without this check they'd have the user's full write access here.
+    if (claims.clientId) {
+      debugAuth("[auth] rejected OAuth app token on the REST API");
+      res.status(403).json({ error: "Connected apps can't use this API" });
+      return;
+    }
     req.userId = claims.sub;
     req.userEmail = claims.email;
     req.authSource = "supabase";
