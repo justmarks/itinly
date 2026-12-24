@@ -1,3 +1,21 @@
+# itinly v1.9.0
+
+**Claude can now read your itineraries.** itinly has a read-only connector, so you can ask Claude things like "what time is our dinner on Tuesday?" and get the answer from your actual trip.
+
+## Claude connector
+
+- **Ask about your trips.** Claude can list your trips and read their itineraries, confirmation codes, saved places, to-dos and costs, including trips shared with you. If a share hides costs or to-dos, they stay hidden from Claude too.
+- **Read-only.** Claude can't change anything. Connected apps are refused by itinly's API and database.
+- **You approve it first.** Adding the connector asks you to sign in to itinly and choose Allow.
+
+## Under the hood
+
+- **New endpoint** `/mcp`, enabled by the `MCP_PUBLIC_URL` setting. See `docs/claude-connector.md`.
+- **Migration `0011_block_oauth_clients`** blocks connected-app tokens from direct database access and ensures row-level security is on for every table.
+- **Tests:** 1,079 across 69 test suites.
+
+---
+
 # itinly v1.8.0
 
 A behind-the-scenes release that makes itinly lighter on its database and simpler to run. **Saving a trip now writes only what changed**, so ticking a to-do or editing one segment no longer rewrites the whole trip. **Share-link previews live in itinly's own database** instead of a separate Redis service, so they survive server restarts. And the **old Google-only sign-in is gone**: every account now signs in through the same Google or Microsoft flow.

@@ -19,8 +19,9 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.93.0",
-    "@sentry/node": "^10.51.0",
     "@itinly/shared": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@sentry/node": "^10.51.0",
     "cors": "^2.8.5",
     "dotenv": "^17.4.2",
     "drizzle-orm": "^0.45.2",
@@ -36,7 +37,8 @@
     "node-cron": "^4.2.1",
     "pdfkit": "^0.18.0",
     "pg": "^8.13.1",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "zod": "^3.25.76"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

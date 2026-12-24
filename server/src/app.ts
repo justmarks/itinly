@@ -17,6 +17,7 @@ import { ShareActivityTracker } from "./services/share-activity-tracker";
 import { createPushRoutes } from "./routes/push";
 import { createConnectionsRoutes } from "./routes/connections";
 import { createAccountRoutes } from "./routes/account";
+import { createMcpRouter } from "./mcp/router";
 import { createEmailScanScheduleRoutes } from "./routes/email-scan-schedules";
 import {
   createMemoryDueEmailScanScheduleStore,
@@ -229,15 +230,10 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
   // otherwise `requireAuth` rejects every request. Module-level state
   // on `auth.ts` so existing call sites (`app.use(..., requireAuth,
   // ...)`) don't need a factory rewrite.
-  if (config.supabase.url) {
-    configureAuth({
-      supabaseValidator: createSupabaseAuth({
-        supabaseUrl: config.supabase.url,
-      }),
-    });
-  } else {
-    configureAuth({ supabaseValidator: undefined });
-  }
+  const supabaseValidator = config.supabase.url
+    ? createSupabaseAuth({ supabaseUrl: config.supabase.url })
+    : undefined;
+  configureAuth({ supabaseValidator });
 
   // `postgres` mode attaches `req.userId` via the auth middleware
   // before route handlers run. Memory mode skips auth and uses a
@@ -498,6 +494,22 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
         connectionsStore: undefined,
         pushStore,
         supabaseAdmin: null,
+      }),
+    );
+  }
+
+  // Read-only MCP connector for Claude. Off unless MCP_PUBLIC_URL is set,
+  // and only meaningful with real per-user auth.
+  if (requiresAuth && config.mcp.publicUrl && supabaseValidator) {
+    app.use(
+      createMcpRouter({
+        publicUrl: config.mcp.publicUrl,
+        supabaseUrl: config.supabase.url,
+        validateToken: supabaseValidator,
+        resolveStorageForUser: (userId) =>
+          new SupabaseStorage({ db: dbClient!.db, userId }),
+        shareRegistry,
+        resolveOwnerStorage,
       }),
     );
   }
