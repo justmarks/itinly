@@ -31,6 +31,61 @@ export default function ReleaseNotesPage(): React.JSX.Element {
           <section className="space-y-6">
             <header className="space-y-1">
               <h2 className="text-2xl font-semibold tracking-tight">
+                v1.9.0 — Ask Claude about your trips
+              </h2>
+              <p className="text-sm text-muted-foreground">December 24, 2026</p>
+            </header>
+
+            <p>
+              <strong>Claude can now read your itineraries.</strong> itinly has
+              a read-only connector, so you can ask Claude things like
+              &quot;what time is our dinner on Tuesday?&quot; and get the answer
+              from your actual trip.
+            </p>
+
+            <Subsection title="Claude connector">
+              <ul className="list-disc space-y-2 pl-6">
+                <li>
+                  <strong>Ask about your trips.</strong> Claude can list your
+                  trips and read their itineraries, confirmation codes, saved
+                  places, to-dos and costs, including trips shared with you. If
+                  a share hides costs or to-dos, they stay hidden from Claude
+                  too. (<PrLink number={455} />)
+                </li>
+                <li>
+                  <strong>Read-only.</strong> Claude can&apos;t change anything.
+                  Connected apps are refused by itinly&apos;s API and database.
+                  (<PrLink number={455} />)
+                </li>
+                <li>
+                  <strong>You approve it first.</strong> Adding the connector
+                  asks you to sign in to itinly and choose Allow. (
+                  <PrLink number={455} />)
+                </li>
+              </ul>
+            </Subsection>
+
+            <Subsection title="Under the hood">
+              <ul className="list-disc space-y-2 pl-6">
+                <li>
+                  <strong>New endpoint</strong> <code>/mcp</code>, enabled by the{" "}
+                  <code>MCP_PUBLIC_URL</code> setting.
+                </li>
+                <li>
+                  <strong>Migration <code>0011_block_oauth_clients</code></strong>{" "}
+                  blocks connected-app tokens from direct database access and
+                  ensures row-level security is on for every table.
+                </li>
+                <li>
+                  <strong>Tests:</strong> 1,079 across 69 test suites.
+                </li>
+              </ul>
+            </Subsection>
+          </section>
+
+          <section className="space-y-6">
+            <header className="space-y-1">
+              <h2 className="text-2xl font-semibold tracking-tight">
                 v1.8.0 — Lighter saves, durable share previews, one sign-in path
               </h2>
               <p className="text-sm text-muted-foreground">December 17, 2026</p>
