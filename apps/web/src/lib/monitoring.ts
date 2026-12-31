@@ -28,6 +28,13 @@ export function initMonitoring(): void {
     // defaults this to false; set it explicitly so a future SDK upgrade
     // can't silently flip it.
     sendDefaultPii: false,
+    // Safari raises this when a visitor's browser extension messages a tab
+    // that has gone away. The rejection lands on our page's global handler,
+    // but itinly never calls the extension messaging API. Matched on the
+    // full message so every other error still reports.
+    ignoreErrors: [
+      /^Invalid call to runtime\.sendMessage\(\)\. Tab not found\.$/,
+    ],
     // Strip share-link tokens out of every event URL / request before
     // it leaves the browser. See `lib/sentry-scrub.ts` for what's
     // redacted and why.
