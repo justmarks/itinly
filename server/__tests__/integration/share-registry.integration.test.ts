@@ -12,6 +12,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { createDbClient, type DbClient } from "../../src/db/client";
 import { ShareRegistry } from "../../src/services/share-registry";
+import { eventually } from "./eventually";
 
 const DATABASE_URL = process.env.DATABASE_URL;
 const MIGRATIONS_FOLDER = path.resolve(__dirname, "../../drizzle");
@@ -28,14 +29,6 @@ async function applyMigrations(): Promise<void> {
   } finally {
     await setup.end();
   }
-}
-
-// Wait briefly for fire-and-forget writes (register/remove) to land in
-// Postgres before asserting against them. Matches the existing pattern
-// for Redis write-through — keeps the route handler synchronous, so
-// tests need to give the async write a tick to complete.
-async function settle(ms = 50): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 describe("ShareRegistry (Postgres persistence)", () => {
@@ -64,6 +57,18 @@ describe("ShareRegistry (Postgres persistence)", () => {
     await dbClient.db.execute(sql`TRUNCATE TABLE trip_shares CASCADE`);
   });
 
+  /** Wait until shares with these tokens have been written. */
+  async function waitForRows(...tokens: string[]): Promise<void> {
+    await eventually(async () => {
+      const rows = await dbClient.db.execute<{ share_token: string }>(
+        sql`SELECT share_token FROM trip_shares`,
+      );
+      expect(rows.rows.map((r) => r.share_token)).toEqual(
+        expect.arrayContaining(tokens),
+      );
+    });
+  }
+
   it("write-through: register lands in Postgres", async () => {
     const registry = new ShareRegistry(dbClient);
     registry.register({
@@ -77,20 +82,20 @@ describe("ShareRegistry (Postgres persistence)", () => {
       showTodos: true,
     });
 
-    await settle();
-
-    const rows = await dbClient.db.execute(sql`
-      SELECT share_token, trip_id, shared_with_email, permission
-      FROM trip_shares
-    `);
-    expect(rows.rows).toEqual([
-      {
-        share_token: "tok-1",
-        trip_id: "trip-A",
-        shared_with_email: "guest@example.com",
-        permission: "view",
-      },
-    ]);
+    await eventually(async () => {
+      const rows = await dbClient.db.execute(sql`
+        SELECT share_token, trip_id, shared_with_email, permission
+        FROM trip_shares
+      `);
+      expect(rows.rows).toEqual([
+        {
+          share_token: "tok-1",
+          trip_id: "trip-A",
+          shared_with_email: "guest@example.com",
+          permission: "view",
+        },
+      ]);
+    });
   });
 
   it("hydrate: a fresh registry instance picks up persisted state", async () => {
@@ -115,7 +120,7 @@ describe("ShareRegistry (Postgres persistence)", () => {
       showTodos: false,
     });
 
-    await settle();
+    await waitForRows("tok-a", "tok-b");
 
     // New registry instance simulates a server restart.
     const reader = new ShareRegistry(dbClient);
@@ -139,15 +144,15 @@ describe("ShareRegistry (Postgres persistence)", () => {
       showCosts: true,
       showTodos: true,
     });
-    await settle();
+    await waitForRows("tok-x");
 
     registry.remove("tok-x");
-    await settle();
-
-    const rows = await dbClient.db.execute(sql`
-      SELECT share_token FROM trip_shares WHERE share_token = 'tok-x'
-    `);
-    expect(rows.rows).toEqual([]);
+    await eventually(async () => {
+      const rows = await dbClient.db.execute(sql`
+        SELECT share_token FROM trip_shares WHERE share_token = 'tok-x'
+      `);
+      expect(rows.rows).toEqual([]);
+    });
   });
 
   it("cascade delete: removing the trip drops its shares", async () => {
@@ -170,7 +175,7 @@ describe("ShareRegistry (Postgres persistence)", () => {
       showCosts: true,
       showTodos: true,
     });
-    await settle();
+    await waitForRows("tok-cascade-1", "tok-cascade-2");
 
     await dbClient.db.execute(sql`DELETE FROM trips WHERE id = 'trip-A'`);
 
@@ -197,7 +202,7 @@ describe("ShareRegistry (Postgres persistence)", () => {
       showCosts: true,
       showTodos: true,
     });
-    await settle();
+    await waitForRows("tok-upsert");
 
     registry.register({
       shareToken: "tok-upsert",
@@ -208,23 +213,23 @@ describe("ShareRegistry (Postgres persistence)", () => {
       showCosts: false,
       showTodos: false,
     });
-    await settle();
-
-    const rows = await dbClient.db.execute<{
-      shared_with_email: string;
-      permission: string;
-      show_costs: boolean;
-    }>(sql`
-      SELECT shared_with_email, permission, show_costs
-      FROM trip_shares WHERE share_token = 'tok-upsert'
-    `);
-    expect(rows.rows).toEqual([
-      {
-        shared_with_email: "newguest@example.com",
-        permission: "edit",
-        show_costs: false,
-      },
-    ]);
+    await eventually(async () => {
+      const rows = await dbClient.db.execute<{
+        shared_with_email: string;
+        permission: string;
+        show_costs: boolean;
+      }>(sql`
+        SELECT shared_with_email, permission, show_costs
+        FROM trip_shares WHERE share_token = 'tok-upsert'
+      `);
+      expect(rows.rows).toEqual([
+        {
+          shared_with_email: "newguest@example.com",
+          permission: "edit",
+          show_costs: false,
+        },
+      ]);
+    });
   });
 
   it("no dbClient: in-memory only, no Postgres rows written", async () => {
@@ -238,7 +243,9 @@ describe("ShareRegistry (Postgres persistence)", () => {
       showCosts: true,
       showTodos: true,
     });
-    await settle();
+    // Nothing to poll for: the write must never happen. A short pause gives
+    // an accidental one a chance to show up.
+    await new Promise((resolve) => setTimeout(resolve, 50));
 
     expect(registry.lookup("tok-memory")).toBeDefined();
     const rows = await dbClient.db.execute(sql`
