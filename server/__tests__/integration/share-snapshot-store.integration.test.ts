@@ -10,6 +10,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { createDbClient, type DbClient } from "../../src/db/client";
 import { ShareSnapshotStore } from "../../src/services/share-snapshot-store";
+import { eventually } from "./eventually";
 
 const DATABASE_URL = process.env.DATABASE_URL;
 const MIGRATIONS_FOLDER = path.resolve(__dirname, "../../drizzle");
@@ -26,11 +27,6 @@ async function applyMigrations(): Promise<void> {
   } finally {
     await setup.end();
   }
-}
-
-// Writes are fire-and-forget; give them a moment to land.
-async function settle(ms = 50): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 const sample = {
@@ -59,6 +55,18 @@ describe("ShareSnapshotStore (Postgres persistence)", () => {
     await dbClient.db.execute(sql`TRUNCATE TABLE share_snapshots`);
   });
 
+  /** Wait until snapshots for these tokens have been written. */
+  async function waitForRows(...tokens: string[]): Promise<void> {
+    await eventually(async () => {
+      const rows = await dbClient.db.execute<{ share_token: string }>(
+        sql`SELECT share_token FROM share_snapshots`,
+      );
+      expect(rows.rows.map((r) => r.share_token)).toEqual(
+        expect.arrayContaining(tokens),
+      );
+    });
+  }
+
   it("reports that it is persistent", () => {
     expect(new ShareSnapshotStore(dbClient).isPersistent).toBe(true);
   });
@@ -66,23 +74,23 @@ describe("ShareSnapshotStore (Postgres persistence)", () => {
   it("set lands in Postgres and get reads it back", async () => {
     const store = new ShareSnapshotStore(dbClient);
     store.set("tok-1", "owner-1", sample);
-    await settle();
-
-    const rows = await dbClient.db.execute(sql`
-      SELECT share_token, owner_user_id, title, start_date::text AS start_date,
-             end_date::text AS end_date, day_count
-      FROM share_snapshots
-    `);
-    expect(rows.rows).toEqual([
-      {
-        share_token: "tok-1",
-        owner_user_id: "owner-1",
-        title: "Iceland Ring Road",
-        start_date: "2025-06-01",
-        end_date: "2025-06-10",
-        day_count: 10,
-      },
-    ]);
+    await eventually(async () => {
+      const rows = await dbClient.db.execute(sql`
+        SELECT share_token, owner_user_id, title, start_date::text AS start_date,
+               end_date::text AS end_date, day_count
+        FROM share_snapshots
+      `);
+      expect(rows.rows).toEqual([
+        {
+          share_token: "tok-1",
+          owner_user_id: "owner-1",
+          title: "Iceland Ring Road",
+          start_date: "2025-06-01",
+          end_date: "2025-06-10",
+          day_count: 10,
+        },
+      ]);
+    });
 
     // A fresh instance (server restart) reads the same row.
     await expect(new ShareSnapshotStore(dbClient).get("tok-1")).resolves.toEqual(
@@ -93,13 +101,13 @@ describe("ShareSnapshotStore (Postgres persistence)", () => {
   it("set on an existing token updates it in place", async () => {
     const store = new ShareSnapshotStore(dbClient);
     store.set("tok-1", "owner-1", sample);
-    await settle();
+    await waitForRows("tok-1");
     store.set("tok-1", "owner-1", { ...sample, title: "Renamed", dayCount: 3 });
-    await settle();
-
-    await expect(store.get("tok-1")).resolves.toMatchObject({
-      title: "Renamed",
-      dayCount: 3,
+    await eventually(async () => {
+      await expect(store.get("tok-1")).resolves.toMatchObject({
+        title: "Renamed",
+        dayCount: 3,
+      });
     });
   });
 
@@ -112,14 +120,14 @@ describe("ShareSnapshotStore (Postgres persistence)", () => {
     store.set("a", "owner-1", sample);
     store.set("b", "owner-1", sample);
     store.set("c", "owner-1", sample);
-    await settle();
+    await waitForRows("a", "b", "c");
 
     store.delete("a");
     store.deleteMany(["b"]);
-    await settle();
-
-    await expect(store.get("a")).resolves.toBeNull();
-    await expect(store.get("b")).resolves.toBeNull();
+    await eventually(async () => {
+      await expect(store.get("a")).resolves.toBeNull();
+      await expect(store.get("b")).resolves.toBeNull();
+    });
     await expect(store.get("c")).resolves.toEqual(sample);
   });
 });
