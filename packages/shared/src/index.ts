@@ -166,3 +166,6 @@ export {
 } from "./segment-config";
 
 export { sortByPrimaryEmail } from "./utils/sort-by-primary-email";
+
+export { computeOngoingStays } from "./utils/ongoing-stays";
+export type { OngoingStay } from "./utils/ongoing-stays";

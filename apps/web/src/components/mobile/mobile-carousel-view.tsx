@@ -9,6 +9,7 @@ import {
 } from "react";
 import type { Trip, Segment, TripStatus } from "@itinly/shared";
 import {
+  computeOngoingStays,
   formatTripDateRange,
   tripDestinationCities,
 } from "@itinly/shared";
@@ -21,6 +22,7 @@ import {
   MapPin,
   Plus,
 } from "lucide-react";
+import { OngoingStays } from "@/components/ongoing-stays";
 import { MobileSegmentCard } from "./mobile-segment-card";
 import { MobileDayMap } from "./mobile-day-map";
 import { MobileDaysList } from "./mobile-feed-view";
@@ -189,6 +191,11 @@ export function MobileCarouselView({
   const dayStripRef = useRef<HTMLDivElement | null>(null);
   const isProgrammaticScroll = useRef(false);
   const didInitialScroll = useRef(false);
+
+  const ongoingStaysByDate = useMemo(
+    () => computeOngoingStays({ days }),
+    [days],
+  );
 
   const isAllView = activeIdx === 0;
   const activeDay = isAllView ? null : days[activeIdx - 1] ?? null;
@@ -429,6 +436,10 @@ export function MobileCarouselView({
                     </button>
                   )}
                 </div>
+                <OngoingStays
+                  stays={ongoingStaysByDate[day.date]}
+                  onSelect={handleSelectSegment}
+                />
                 {sorted.length === 0 ? (
                   canEdit ? (
                     <button

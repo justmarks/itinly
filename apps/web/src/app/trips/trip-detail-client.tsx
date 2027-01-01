@@ -68,7 +68,8 @@ import {
   Loader2,
 } from "lucide-react";
 import { ShareTripDialog } from "@/components/share-trip-dialog";
-import { ItineraryDay, computeOngoingStays } from "@/components/itinerary-day";
+import { computeOngoingStays } from "@itinly/shared";
+import { ItineraryDay } from "@/components/itinerary-day";
 import { TripTodos } from "@/components/trip-todos";
 import { TripCosts } from "@/components/trip-costs";
 import { TripPlaces } from "@/components/trip-places";
