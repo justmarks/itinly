@@ -2463,13 +2463,18 @@ export class MockApiClient extends ApiClient {
   ): Promise<import("@itinly/shared").TripUserCalendarSync | null> {
     const state = this.calendarSyncs.get(tripId);
     if (!state) return Promise.resolve(null);
+    // Edits to a synced trip reach the calendar on their own, so every
+    // current segment counts as synced.
+    const segments = this.trips.get(tripId)?.days.flatMap((d) => d.segments);
     const now = new Date().toISOString();
     return Promise.resolve({
       id: `demo-sync-${tripId}`,
       tripId,
       userId: "demo-user",
       calendarId: state.calendarId,
-      segmentEventMap: state.segmentEventMap,
+      segmentEventMap: Object.fromEntries(
+        (segments ?? []).map((s) => [s.id, `mock-event-${s.id}`]),
+      ),
       createdAt: now,
       updatedAt: now,
     });
