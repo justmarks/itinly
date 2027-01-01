@@ -1,7 +1,10 @@
 "use client";
 
+import { useMemo } from "react";
+import { computeOngoingStays } from "@itinly/shared";
 import type { TripDay, Segment } from "@itinly/shared";
 import { MapPin, ArrowDown, Plane, Plus, Train } from "lucide-react";
+import { OngoingStays } from "@/components/ongoing-stays";
 import { MobileSegmentCard } from "./mobile-segment-card";
 import { MobileEditableCity } from "./mobile-editable-city";
 
@@ -81,6 +84,10 @@ export function MobileDaysList({
    */
   editableCityTripId?: string;
 }): React.JSX.Element {
+  const ongoingStaysByDate = useMemo(
+    () => computeOngoingStays({ days }),
+    [days],
+  );
   return (
     <div className="pb-10">
       {days.map((day, i) => {
@@ -158,6 +165,10 @@ export function MobileDaysList({
             </div>
 
             <div className="flex flex-col gap-2.5 px-4 py-4">
+              <OngoingStays
+                stays={ongoingStaysByDate[day.date]}
+                onSelect={onSelectSegment}
+              />
               {sorted.length === 0 ? (
                 onAddSegment ? (
                   <button
