@@ -51,6 +51,11 @@ import {
   summariseSegmentChanges,
 } from "../services/trip-history";
 import { summarizeCosts } from "../services/cost-summary";
+import { createCalendarAutoSync } from "../services/calendar-auto-sync";
+import {
+  createConnectorResolvers,
+  type ConnectorResolvers,
+} from "../connectors/resolve";
 import { applyShareToTrip, applyShareRulesToNewTrip } from "../services/share-fanout";
 
 export interface TripRoutesOptions {
@@ -79,6 +84,12 @@ export interface TripRoutesOptions {
    * activity tracking happens (matches the legacy behaviour).
    */
   shareActivityTracker?: ShareActivityTracker;
+  /**
+   * Calendar connector resolvers, used to push edits to the editor's
+   * calendar when they have synced the trip. Omitted in tests and
+   * memory mode, where the default factory applies.
+   */
+  connectorResolvers?: ConnectorResolvers;
 }
 
 export function createTripRoutes(options: TripRoutesOptions): Router {
@@ -96,6 +107,11 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
     typeof resolveStorage === "function"
       ? resolveStorage
       : () => resolveStorage;
+
+  const calendarAutoSync = createCalendarAutoSync({
+    getStorage,
+    resolvers: options.connectorResolvers ?? createConnectorResolvers({}),
+  });
 
   const router = Router();
 
@@ -676,6 +692,10 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
     await storage.saveTrip(trip);
     res.json(trip);
     void recordContributorActivity(access, req, "edit");
+    // Shortening a trip drops the segments on the removed days.
+    if (updates.startDate !== undefined || updates.endDate !== undefined) {
+      void calendarAutoSync.tripEdited(req, storage, trip.id, []);
+    }
   });
 
   router.delete("/:tripId", async (req: Request, res: Response) => {
@@ -730,7 +750,9 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
         return;
       }
 
-      if (req.body.city !== undefined && req.body.city !== day.city) {
+      const cityChanged =
+        req.body.city !== undefined && req.body.city !== day.city;
+      if (cityChanged) {
         const previousCity = day.city || "(none)";
         day.city = req.body.city;
         recordHistory(
@@ -747,6 +769,16 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
       await storage.saveTrip(trip);
       res.json(day);
       void recordContributorActivity(access, req, "edit");
+      // The day's city sets the time zone and fallback location of its
+      // events.
+      if (cityChanged) {
+        void calendarAutoSync.tripEdited(
+          req,
+          storage,
+          trip.id,
+          day.segments.map((s) => s.id),
+        );
+      }
     },
   );
 
@@ -833,6 +865,7 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
       await storage.saveTrip(trip);
       res.status(201).json(segment);
       void recordContributorActivity(access, req, "edit");
+      void calendarAutoSync.tripEdited(req, storage, trip.id, [segment.id]);
     },
   );
 
@@ -939,6 +972,7 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
       await storage.saveTrip(trip);
       res.json(found);
       void recordContributorActivity(access, req, "edit");
+      void calendarAutoSync.tripEdited(req, storage, trip.id, [found.id]);
     },
   );
 
@@ -949,14 +983,12 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
       if (!access.ok) return denyAccess(res, access);
       const { trip, storage } = access;
 
-      let deletedCalendarEventId: string | undefined;
       let deletedSegment: Segment | undefined;
       let deletedFromDate: string | undefined;
       for (const day of trip.days) {
         const idx = day.segments.findIndex((s) => s.id === (req.params.segId as string));
         if (idx >= 0) {
           deletedSegment = day.segments[idx];
-          deletedCalendarEventId = deletedSegment.calendarEventId;
           deletedFromDate = day.date;
           day.segments.splice(idx, 1);
           break;
@@ -978,20 +1010,9 @@ export function createTripRoutes(options: TripRoutesOptions): Router {
       );
       await storage.saveTrip(trip);
 
-      // Remove the corresponding Google Calendar event if the trip is synced
-      if (deletedCalendarEventId && trip.calendarId && req.accessToken) {
-        const { deleteCalendarEvent } = await import("../services/google-calendar");
-        deleteCalendarEvent(req.accessToken, trip.calendarId, deletedCalendarEventId, {
-          userEmail: req.userEmail,
-          tripId: trip.id,
-          tripTitle: trip.title,
-        }).catch(() => {
-          // Fire-and-forget — deletion failure is non-critical
-        });
-      }
-
       res.status(204).send();
       void recordContributorActivity(access, req, "edit");
+      void calendarAutoSync.tripEdited(req, storage, trip.id, []);
     },
   );
 

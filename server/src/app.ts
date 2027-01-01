@@ -318,6 +318,7 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
       resolveOwnerStorage,
       notificationSender,
       shareActivityTracker,
+      connectorResolvers,
     }));
   } else {
     app.use("/api/v1/trips", createTripRoutes({
@@ -327,6 +328,7 @@ export async function createApp(options: AppOptions): Promise<express.Express> {
       resolveOwnerStorage,
       notificationSender,
       shareActivityTracker,
+      connectorResolvers,
     }));
   }
 

@@ -1,10 +1,4 @@
 import { Router, type Request, type Response } from "express";
-import {
-  generateId,
-  type Segment,
-  type Trip,
-  type TripUserCalendarSync,
-} from "@itinly/shared";
 import type { StorageProvider, StorageResolver } from "../services/storage";
 import { createCalendarSyncRateLimiter } from "../middleware/rate-limit";
 import {
@@ -20,6 +14,14 @@ import {
   type ResolveOwnerStorage,
 } from "../services/trip-access";
 import type { ShareRegistry } from "../services/share-registry";
+import {
+  MEMORY_MODE_USER_ID,
+  applyUserSyncToTrip,
+  buildNextSyncState,
+  inferSyncProvider,
+  removeOrphanedEvents,
+  withCalendarSyncLock,
+} from "../services/calendar-auto-sync";
 
 /**
  * Parses an optional `?provider=google|microsoft` query param. Used
@@ -70,14 +72,6 @@ async function diagnoseScopes(
     `${tag} stored access token scopes="${info.scope ?? "(none)"}" expires_in=${info.expires_in ?? "?"}`,
   );
 }
-
-/**
- * Memory-mode (test / dev) userId used when no auth middleware has
- * set `req.userId`. The whole memory store is single-user by
- * construction, so a stable constant is enough to scope per-user
- * sync rows without forcing every test to set a header.
- */
-const MEMORY_MODE_USER_ID = "memory-anon";
 
 export interface CalendarRoutesOptions {
   resolveStorage: StorageResolver | StorageProvider;
@@ -156,65 +150,19 @@ export function createCalendarRoutes(
   }
 
   /**
-   * Overlay the requester's sync state (their per-user event map +
-   * calendarId) onto a fresh copy of the trip so the existing sync
-   * code paths see the requester's event ids instead of the owner's.
-   * `syncTripToCalendar` reads `segment.calendarEventId` to know
-   * whether to update vs. create; for a shared-edit recipient we
-   * want it to use THEIR map, not whatever the owner had.
+   * Queues a handler behind any calendar work already running for this
+   * (trip, user), including the background push that follows an edit.
+   * Reads wait too, so the synced count is right just after an edit.
    */
-  function applyUserSyncToTrip(
-    trip: Trip,
-    sync: TripUserCalendarSync | null,
-  ): Trip {
-    const clone = structuredClone(trip);
-    if (!sync) {
-      // No row for this user yet — they're syncing for the first
-      // time. Strip any owner-side event ids so the sync code
-      // doesn't try to update events that aren't on the requester's
-      // calendar.
-      for (const day of clone.days) {
-        for (const seg of day.segments) {
-          delete seg.calendarEventId;
-        }
-      }
-      delete clone.calendarId;
-      return clone;
-    }
-    for (const day of clone.days) {
-      for (const seg of day.segments) {
-        const eventId = sync.segmentEventMap[seg.id];
-        if (eventId) seg.calendarEventId = eventId;
-        else delete seg.calendarEventId;
-      }
-    }
-    clone.calendarId = sync.calendarId;
-    return clone;
-  }
-
-  /**
-   * Builds the next sync-state row from the prior row (or null) plus
-   * the result of the sync call. `id` + `createdAt` are preserved
-   * when a row already exists so the same record updates in place;
-   * `updatedAt` always advances.
-   */
-  function buildNextSyncState(
-    prior: TripUserCalendarSync | null,
-    tripId: string,
-    userId: string,
-    calendarId: string,
-    eventMap: Record<string, string>,
-  ): TripUserCalendarSync {
-    const now = new Date().toISOString();
-    return {
-      id: prior?.id ?? generateId(),
-      tripId,
-      userId,
-      calendarId,
-      segmentEventMap: eventMap,
-      createdAt: prior?.createdAt ?? now,
-      updatedAt: now,
-    };
+  function serialized(
+    handler: (req: Request, res: Response) => Promise<void>,
+  ): (req: Request, res: Response) => Promise<void> {
+    return (req, res) =>
+      withCalendarSyncLock(
+        req.params.tripId as string,
+        req.userId ?? MEMORY_MODE_USER_ID,
+        () => handler(req, res),
+      );
   }
 
   /**
@@ -281,7 +229,7 @@ export function createCalendarRoutes(
    * "calendarId on the trip row + calendarEventId on each segment"
    * read path with a dedicated, per-user surface.
    */
-  router.get("/:tripId/calendar/sync", async (req: Request, res: Response) => {
+  router.get("/:tripId/calendar/sync", serialized(async (req: Request, res: Response) => {
     const tripId = req.params.tripId as string;
     const access = await accessTrip(req, tripId);
     if (!access.ok) return denyAccess(res, access);
@@ -290,7 +238,7 @@ export function createCalendarRoutes(
     const userStorage = getStorage(req);
     const state = await userStorage.getTripUserCalendarSync(tripId, userId);
     res.json(state ?? null);
-  });
+  }));
 
   /**
    * POST /trips/:tripId/calendar/sync
@@ -300,7 +248,7 @@ export function createCalendarRoutes(
    * pushing the same trip to two different Google accounts no
    * longer clobbers either party's event ids.
    */
-  router.post("/:tripId/calendar/sync", syncRateLimiter, async (req: Request, res: Response) => {
+  router.post("/:tripId/calendar/sync", syncRateLimiter, serialized(async (req: Request, res: Response) => {
     const tripId = req.params.tripId as string;
     const access = await accessTrip(req, tripId);
     if (!access.ok) return denyAccess(res, access);
@@ -328,6 +276,26 @@ export function createCalendarRoutes(
       return;
     }
     const tripForSync = applyUserSyncToTrip(trip, priorSync);
+
+    // Ids to keep when this refresh stays on the same calendar. A
+    // segment that fails to sync keeps its event id so the next push
+    // updates that event instead of adding a second one. Events whose
+    // segment has since been deleted (by another editor, or when the
+    // push after the delete failed) are cleared first, so the sync's
+    // matcher can't pick one of them for a live segment.
+    const sameCalendar =
+      priorSync !== null &&
+      priorSync.calendarId === calendarId &&
+      (inferSyncProvider(priorSync) ?? resolved.provider) === resolved.provider;
+    const keptEventMap = sameCalendar
+      ? await removeOrphanedEvents(
+          resolved.connector,
+          trip,
+          priorSync,
+          req.userEmail,
+        )
+      : {};
+
     const result = await resolved.connector.syncTrip(
       tripForSync,
       calendarId,
@@ -335,13 +303,10 @@ export function createCalendarRoutes(
     );
 
     await userStorage.saveTripUserCalendarSync(
-      buildNextSyncState(
-        priorSync,
-        tripId,
-        userId,
-        result.calendarId,
-        result.eventMap,
-      ),
+      buildNextSyncState(priorSync, tripId, userId, result.calendarId, {
+        ...keptEventMap,
+        ...result.eventMap,
+      }),
     );
 
     res.json({
@@ -350,76 +315,7 @@ export function createCalendarRoutes(
       failed: result.failed,
       calendarId: result.calendarId,
     });
-  });
-
-  /**
-   * POST /trips/:tripId/segments/:segId/calendar/sync
-   * Sync a single segment to the requester's calendar (create or
-   * update one event). Reuses any calendarId the user has already
-   * picked for this trip, so the dropdown choice doesn't have to be
-   * re-confirmed for every segment edit auto-sync.
-   */
-  router.post("/:tripId/segments/:segId/calendar/sync", async (req: Request, res: Response) => {
-    const tripId = req.params.tripId as string;
-    const access = await accessTrip(req, tripId);
-    if (!access.ok) return denyAccess(res, access);
-    const trip = access.trip;
-
-    const userId = req.userId ?? MEMORY_MODE_USER_ID;
-
-    const segId = req.params.segId as string;
-    let targetDay: import("@itinly/shared").TripDay | undefined;
-    let targetSegment: Segment | undefined;
-    for (const day of trip.days) {
-      const seg = day.segments.find((s) => s.id === segId);
-      if (seg) { targetDay = day; targetSegment = seg; break; }
-    }
-    if (!targetDay || !targetSegment) {
-      res.status(404).json({ error: "Segment not found" });
-      return;
-    }
-
-    const userStorage = getStorage(req);
-    const priorSync = await userStorage.getTripUserCalendarSync(tripId, userId);
-
-    const calendarId =
-      (req.query.calendarId as string | undefined) ??
-      priorSync?.calendarId ??
-      "primary";
-
-    // Overlay the user's existing event id (if any) onto a clone of
-    // the segment so the connector's "update or create" branch picks
-    // the right path.
-    const segmentForSync: Segment = {
-      ...targetSegment,
-      calendarEventId: priorSync?.segmentEventMap[segId],
-    };
-
-    const { resolveTripTimezones } = await import("../utils/timezone-lookup");
-    await resolveTripTimezones(trip);
-    const resolved = await resolvers.resolveCalendarConnector(req, parseProviderQuery(req));
-    if (!resolved) {
-      notConnected(res);
-      return;
-    }
-    const result = await resolved.connector.syncSegment(
-      trip,
-      targetDay,
-      segmentForSync,
-      calendarId,
-      req.userEmail,
-    );
-
-    if (result.eventId) {
-      const nextMap = { ...(priorSync?.segmentEventMap ?? {}) };
-      nextMap[segId] = result.eventId;
-      await userStorage.saveTripUserCalendarSync(
-        buildNextSyncState(priorSync, tripId, userId, calendarId, nextMap),
-      );
-    }
-
-    res.json(result);
-  });
+  }));
 
   /**
    * DELETE /trips/:tripId/calendar/sync
@@ -428,7 +324,7 @@ export function createCalendarRoutes(
    * requester — other users' sync state for the same trip is
    * untouched.
    */
-  router.delete("/:tripId/calendar/sync", syncRateLimiter, async (req: Request, res: Response) => {
+  router.delete("/:tripId/calendar/sync", syncRateLimiter, serialized(async (req: Request, res: Response) => {
     const tripId = req.params.tripId as string;
     const access = await accessTrip(req, tripId);
     if (!access.ok) return denyAccess(res, access);
@@ -475,7 +371,7 @@ export function createCalendarRoutes(
 
     await userStorage.deleteTripUserCalendarSync(tripId, userId);
     res.json(kept > 0 ? { removed, failed, kept } : { removed, failed });
-  });
+  }));
 
   return router;
 }

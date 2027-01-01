@@ -489,19 +489,6 @@ export class ApiClient {
     return this.request(`/trips/${tripId}/calendar/sync${qs}`, { method: "POST" });
   }
 
-  syncSegment(
-    tripId: string,
-    segmentId: string,
-    calendarId?: string,
-    provider?: "google" | "microsoft",
-  ): Promise<{ created: number; updated: number; failed: number; eventId?: string }> {
-    const params = new URLSearchParams();
-    if (calendarId) params.set("calendarId", calendarId);
-    if (provider) params.set("provider", provider);
-    const qs = params.size ? `?${params}` : "";
-    return this.request(`/trips/${tripId}/segments/${segmentId}/calendar/sync${qs}`, { method: "POST" });
-  }
-
   unsyncCalendar(
     tripId: string,
     opts?: { calendarId?: string; deleteEvents?: boolean; provider?: "google" | "microsoft" },

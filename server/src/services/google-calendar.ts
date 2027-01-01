@@ -716,36 +716,6 @@ async function deleteEventUnlessGuests(
   }
 }
 
-/**
- * Delete a single calendar event. Treats 404/410 as success (already gone).
- * Events that other people were invited to are left alone; returns false
- * in that case, true otherwise.
- *
- * Optional `ctx` lets callers carry user/trip identifiers into the log
- * line — without it, prod logs would show a bare `event abc123` with no
- * way to attribute the operation. Falls back to the bare prefix when
- * the caller doesn't have a trip in scope (currently no such caller,
- * but the optionality keeps the signature flexible).
- */
-export async function deleteCalendarEvent(
-  accessToken: string,
-  calendarId: string,
-  eventId: string,
-  ctx?: SyncLogContext,
-): Promise<boolean> {
-  const cal = buildClient(accessToken);
-  const prefix = ctx ? logPrefix(ctx) : "[calendar-sync]";
-  const outcome = await deleteEventUnlessGuests(cal, calendarId, eventId);
-  if (outcome === "kept") {
-    console.log(`${prefix} Kept     event ${eventId} (has invited guests)`);
-    return false;
-  }
-  console.log(
-    outcome === "removed" ? `${prefix} Removed  event ${eventId}` : `${prefix} Already gone event ${eventId}`,
-  );
-  return true;
-}
-
 export async function unsyncTripFromCalendar(
   accessToken: string,
   trip: Trip,
