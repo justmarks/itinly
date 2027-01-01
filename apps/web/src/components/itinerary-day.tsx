@@ -8,7 +8,7 @@ import {
   SEGMENT_LABELS,
   SEGMENT_TOKEN_FAMILY,
 } from "@itinly/shared";
-import type { SegmentType, TripDay, Segment } from "@itinly/shared";
+import type { OngoingStay, SegmentType, TripDay, Segment } from "@itinly/shared";
 import {
   useDeleteSegment,
   useConfirmSegment,
@@ -17,6 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 import { toastMutationError } from "@/lib/api-error";
 import { useConfirm } from "@/lib/confirm-dialog";
+import { OngoingStays } from "@/components/ongoing-stays";
 import { EditSegmentDialog } from "@/components/edit-segment-dialog";
 import {
   Plane,
@@ -49,50 +50,6 @@ import { AddSegmentDialog } from "@/components/add-segment-dialog";
 
 const RESTAURANT_TYPES = new Set(["restaurant_breakfast", "restaurant_brunch", "restaurant_lunch", "restaurant_dinner"]);
 const HOTEL_TYPES = new Set(["hotel"]);
-/** Segment types whose `date`..`endDate` range spans multiple days. */
-const MULTI_NIGHT_TYPES = new Set(["hotel", "car_rental", "cruise"]);
-
-/**
- * Build a `{ [date]: ongoingStays[] }` lookup for every day a multi-night
- * segment (hotel / car rental / cruise) spans, excluding the check-in
- * day itself (which already renders the full segment card). Used by the
- * trip-detail and shared-view to render a slim "Still at …" banner on
- * each continuation night so the user doesn't see "No activities
- * planned." on a day they're actually booked at a hotel.
- */
-export function computeOngoingStays(
-  trip: { days: readonly TripDay[] },
-): Record<
-  string,
-  { segment: Segment; nightIndex: number; totalNights: number }[]
-> {
-  const out: Record<
-    string,
-    { segment: Segment; nightIndex: number; totalNights: number }[]
-  > = {};
-  for (const day of trip.days) {
-    for (const seg of day.segments) {
-      if (!MULTI_NIGHT_TYPES.has(seg.type) || !seg.endDate) continue;
-      if (seg.endDate <= day.date) continue;
-      const start = new Date(day.date + "T00:00:00Z");
-      const end = new Date(seg.endDate + "T00:00:00Z");
-      const totalNights = Math.round(
-        (end.getTime() - start.getTime()) / 86400000,
-      );
-      if (totalNights <= 1) continue;
-      for (let i = 1; i < totalNights; i++) {
-        const d = new Date(start.getTime() + i * 86400000);
-        const iso = d.toISOString().slice(0, 10);
-        (out[iso] ||= []).push({
-          segment: seg,
-          nightIndex: i + 1,
-          totalNights,
-        });
-      }
-    }
-  }
-  return out;
-}
 const FLIGHT_TYPES = new Set(["flight"]);
 const TRAIN_TYPES = new Set(["train"]);
 const CAR_RENTAL_TYPES = new Set(["car_rental"]);
@@ -731,11 +688,11 @@ export function ItineraryDay({
    *  Date picker is clamped with min/max client-side. */
   tripStartDate?: string;
   tripEndDate?: string;
-  /** Segments whose check-in is on an earlier day and check-out is on a
-   *  later day — rendered as a slim "Still at …" banner above the day's
+  /** Segments that started on an earlier day and still cover this one
+   *  (including a hotel's check-out day) — rendered as a slim "Still at …" banner above the day's
    *  own segments so users on a multi-night hotel stay don't see an
    *  empty "No activities planned." day. */
-  ongoingStays?: ReadonlyArray<{ segment: Segment; nightIndex: number; totalNights: number }>;
+  ongoingStays?: readonly OngoingStay[];
   readOnly?: boolean;
   /**
    * When false, hide inline per-segment cost. Used by the contributor
@@ -784,37 +741,7 @@ export function ItineraryDay({
         )}
       </div>
 
-      {/* Ongoing multi-night stays (hotels, car rentals, cruises) whose
-          check-in is earlier and check-out is later. Slim banner so the
-          day doesn't look empty when the user is mid-stay. */}
-      {ongoingStays && ongoingStays.length > 0 && (
-        <div className="mb-2 flex flex-col gap-1">
-          {ongoingStays.map((stay) => {
-            const segConfig =
-              SEGMENT_CONFIG[stay.segment.type] ?? SEGMENT_CONFIG.activity;
-            return (
-              <div
-                key={stay.segment.id}
-                className="flex items-center gap-2 rounded-md border border-l-4 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground"
-                style={{ borderLeftColor: `var(--seg-${segConfig.token}-rail)` }}
-                title={`Continuation of ${stay.segment.title}`}
-              >
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
-                  style={segmentTileStyle(segConfig.token)}
-                >
-                  <segConfig.icon className="h-3 w-3" />
-                </span>
-                <span className="min-w-0 flex-1 truncate">
-                  Still at <span className="font-medium text-foreground">{stay.segment.title}</span>
-                </span>
-                <span className="shrink-0 text-[10px] uppercase tracking-wider">
-                  Night {stay.nightIndex} of {stay.totalNights}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <OngoingStays stays={ongoingStays} className="mb-2" />
 
       {segments.length === 0 ? (
         !readOnly && tripId ? (

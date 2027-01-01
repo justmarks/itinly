@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useSharedTrip } from "@itinly/api-client";
 import { useMemo } from "react";
-import { ItineraryDay, computeOngoingStays } from "@/components/itinerary-day";
+import { computeOngoingStays } from "@itinly/shared";
+import { ItineraryDay } from "@/components/itinerary-day";
 import { useShareLinkOwnerRedirect } from "@/lib/use-share-redirect";
 import { Calendar, MapPin, Pencil, Plane } from "lucide-react";
 
